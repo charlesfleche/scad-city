@@ -79,6 +79,7 @@ def street_front(poly: Polygon, streets, max_dist: float = 45.0) -> dict:
     ring = list(orient(poly, 1.0).exterior.coords)[:-1]
     orig = list(poly.exterior.coords)[:-1]
     best, best_score = None, 1e18
+    cands = []  # (score, a, b, d, n) of every street-facing edge (for the corner-lot side edge)
     for i in range(len(ring)):
         a, b = ring[i], ring[(i + 1) % len(ring)]
         L = math.dist(a, b)
@@ -94,6 +95,7 @@ def street_front(poly: Polygon, streets, max_dist: float = 45.0) -> dict:
         if d > 0.5 and (vx * n[0] + vy * n[1]) < 0.35 * d:
             continue  # the street is not on the outer side of this edge
         score = d - 0.12 * min(L, 20.0)
+        cands.append((score, a, b, d, n))
         if score < best_score:
             best, best_score = (a, b, d), score
     if best is None:
@@ -103,7 +105,15 @@ def street_front(poly: Polygon, streets, max_dist: float = 45.0) -> dict:
     # index in the ring as written (the original orientation)
     idx = min(range(len(orig)), key=lambda i: Point(*mid).distance(
         LineString([orig[i], orig[(i + 1) % len(orig)]])))
-    return {"front_edge": idx, "front_dist": _r(d), "front_pt": [_r(mid[0]), _r(mid[1])]}
+    out = {"front_edge": idx, "front_dist": _r(d), "front_pt": [_r(mid[0]), _r(mid[1])]}
+    # corner lot: a second street-facing edge turned away from the front (roughly perpendicular)
+    fn = next(c[4] for c in cands if c[1] == a and c[2] == b)
+    sides = sorted((c for c in cands if c[4][0] * fn[0] + c[4][1] * fn[1] < 0.5 and c[3] < 22.0
+                    and c[0] < best_score + 14.0), key=lambda c: c[0])
+    if sides:
+        sa, sb = sides[0][1], sides[0][2]
+        out["side_pt"] = [_r((sa[0] + sb[0]) / 2), _r((sa[1] + sb[1]) / 2)]
+    return out
 
 
 def _variant_index(forced, names: list[str], default: int) -> int:
@@ -251,7 +261,9 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                 if name.startswith("building"):
                     fr = street_front(poly, streets)
                     if fr:
-                        fr["front_pt"] = [_r(fr["front_pt"][0] - c.x), _r(fr["front_pt"][1] - c.y)]
+                        for k in ("front_pt", "side_pt"):
+                            if k in fr:
+                                fr[k] = [_r(fr[k][0] - c.x), _r(fr[k][1] - c.y)]
                         params.update(fr)
                 spec = {"type": name, "key": key, "kind": t.kind, "seed": seed,
                         "variants": t.variant_count, "params": params, "origin": [_r(c.x), _r(c.y)]}

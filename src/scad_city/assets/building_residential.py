@@ -75,9 +75,10 @@ class ResidentialBuilding(BuildingBase):
         for e in ctx.edges:
             if e.L < 4:
                 continue
-            self.edge_windows(ctx, b, e, full=e.idx == front.idx, plan=plan)
+            is_side = ctx.side is not None and e.idx == ctx.side.idx
+            self.edge_windows(ctx, b, e, full=e.idx == front.idx, plan=plan, side=is_side)
             if e.L > 3:  # brick variation on every wall
-                brick_patches(b, e, st, rng, int(e.L * (0.9 if e.idx == front.idx else 0.4)), 0.9,
+                brick_patches(b, e, st, rng, int(e.L * (0.9 if e.idx == front.idx or e is ctx.side else 0.4)), 0.9,
                               ctx.h - 1.0, st.wall)
         if st.siding:
             self.siding_lines(ctx, b, front)
@@ -88,6 +89,12 @@ class ResidentialBuilding(BuildingBase):
         for e in ctx.edges:
             if e.idx == front.idx or (e.L > 4.5 and e.n[0] * fn[0] + e.n[1] * fn[1] < -0.9):
                 brackets(b, e, st, ctx.h - 0.0, color=st.cornice)
+        side = ctx.side
+        if side is not None:  # corner lot: string courses + bracketed cornice on the secondary street side
+            so = edge_point(side, side.L / 2)
+            for fl in range(1, ctx.floors):
+                b.box(so, side.t, side.n, -side.L / 2, side.L / 2, -0.05, 0.12, fl * hf - 0.15, fl * hf + 0.15, st.cornice)
+            brackets(b, side, st, ctx.h, color=st.cornice)
         if front.L < 4.5:
             return
         for kind, sd in zip(plan["stairs"], plan["stair_sides"]):
@@ -136,11 +143,12 @@ class ResidentialBuilding(BuildingBase):
             doors2 = [1.4 if s_g > L / 2 else L - 1.4]
         return dict(stairs=stairs, stair_sides=sides, doors2=doors2, s_g=s_g)
 
-    def edge_windows(self, ctx, b, e, full, plan):
+    def edge_windows(self, ctx, b, e, full, plan, side=False):
         st, hf, rng = ctx.st, ctx.hf, ctx.rng
         wh = min(2.3, hf * 0.64)
         w = 1.6  # fewer, bigger windows (about 2 per floor on a plex front)
-        centers = bay_centers(e.L, 3.3 if full else 5.2, w + 0.5, margin=1.0, max_n=3 if e.L < 30 else 10)
+        dress = full or side  # frames with sills / lintels / mullions (front and corner side)
+        centers = bay_centers(e.L, 3.3 if dress else 5.2, w + 0.5, margin=1.0, max_n=3 if e.L < 30 else 10)
         if not centers:
             return
         door_s = [plan["s_g"]] if full else []
@@ -153,7 +161,7 @@ class ResidentialBuilding(BuildingBase):
                 if full and any(abs(s - d) < 1.5 for d in door2) and fl >= 1:
                     continue
                 window(b, e, s, z0 if fl else 1.0, w, wh if fl else min(wh, hf * 0.58), st, border=0.27,
-                       sill=full, mullion=full, rng=rng, lintel=full)
+                       sill=dress, mullion=dress, rng=rng, lintel=dress)
 
     def siding_lines(self, ctx, b, e):
         st = ctx.st

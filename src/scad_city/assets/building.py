@@ -302,6 +302,19 @@ def street_front_edge(poly: Polygon, edges: list[Edge], params: dict) -> Edge | 
     return best if LineString([best.a, best.b]).distance(pt) < 1.5 else None
 
 
+def street_side_edge(poly: Polygon, edges: list[Edge], params: dict, front: Edge) -> Edge | None:
+    """Corner lots: the second street-facing edge (`side_pt` from `plan`), None when absent or when it
+    is the front itself / nearly parallel to it."""
+    sp = params.get("side_pt")
+    if not sp or not edges:
+        return None
+    pt = Point(*sp)
+    e = min(edges, key=lambda e: (LineString([e.a, e.b]).distance(pt), -e.L))
+    if LineString([e.a, e.b]).distance(pt) >= 1.5 or e.idx == front.idx or e.L < 4.0:
+        return None
+    return e if e.n[0] * front.n[0] + e.n[1] * front.n[1] < 0.5 else None
+
+
 def edge_point(e: Edge, s: float):
     return (e.a[0] + e.t[0] * s, e.a[1] + e.t[1] * s)
 
@@ -327,6 +340,7 @@ class Ctx:
         self.poly, self.h, self.variant, self.rng = poly, h, variant, rng
         self.edges, self.front, self.floors, self.st = edges, front, floors, st
         self.hf = h / floors
+        self.side = None  # secondary street edge of a corner lot (see street_side_edge)
         self.win_budget = 260  # max windows per building (keeps huge factories bounded)
 
 
@@ -551,6 +565,7 @@ class BuildingBase(AssetType):
             or pick_front(poly, edges, self.front_prefers)
         st = self.style(poly, variant, rng)
         ctx = Ctx(poly, h, variant, rng, edges, front, self.pick_floors(h), st)
+        ctx.side = street_side_edge(poly, edges, getattr(self, "params_now", {}), front)
         parts: list[Part] = []
         b = Builder()
         self.body(ctx, parts, b)

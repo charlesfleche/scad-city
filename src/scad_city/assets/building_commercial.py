@@ -87,16 +87,19 @@ class CommercialBuilding(BuildingBase):
             if upper == 0 or e.L < 4:
                 continue
             wh = min(1.9, hf * 0.58)
-            centers = bay_centers(e.L, (2.6 if e.idx == front.idx else 3.4) * k, 1.9, margin=1.0,
+            dress = e.idx == front.idx or e is ctx.side  # front and corner side get sills + lintels
+            centers = bay_centers(e.L, (2.6 if dress else 3.4) * k, 1.9, margin=1.0,
                                   max_n=60)
             for fl in range(upper):
                 z0 = gh + fl * hf + (hf - wh) / 2
                 for s in centers:
-                    window(b, e, s, z0, 1.2, wh, st, sill=e.idx == front.idx, mullion=True, rng=rng, lintel=e.idx == front.idx)
+                    window(b, e, s, z0, 1.2, wh, st, sill=dress, mullion=True, rng=rng, lintel=dress)
         # ground floor: shopfront on the front edge, small windows elsewhere
         self.shopfront(ctx, b, gh)
+        if ctx.side is not None:  # corner shop: glazing wraps round onto the second street
+            self.shopfront(ctx, b, gh, ctx.side, door_on=ctx.side.L > 9)
         for e in ctx.edges:
-            if e.idx == front.idx or e.L < 5:
+            if e.idx == front.idx or e is ctx.side or e.L < 5:
                 continue
             for s in bay_centers(e.L, 3.6 * k, 1.9, margin=1.2, max_n=40):
                 window(b, e, s, 1.1, 1.3, min(1.8, gh * 0.45), st, sill=False, mullion=False, rng=rng)
@@ -142,12 +145,16 @@ class CommercialBuilding(BuildingBase):
             z = rng.uniform(4.0, h - 2.0)
             b.box(edge_point(e, s), e.t, e.n, -0.12, 0.12, 0.0, 0.2, z, z + 0.2, cols[i % len(cols)])
 
-    def shopfront(self, ctx, b, gh):
-        st, e, rng = ctx.st, ctx.front, ctx.rng
+    def shopfront(self, ctx, b, gh, e=None, door_on=True):
+        """Glazed shop ground floor along `e` (default the front); `door_on=False` = glazing only."""
+        st, rng = ctx.st, ctx.rng
+        e = e or ctx.front
         L = e.L
         n_pane = max(1, min(24, int((L - 1.0) / 3.2)))
         pane = (L - 1.0) / n_pane
-        door_i = n_pane - 1 if ctx.variant % 2 == 0 else 0
+        door_i = (n_pane - 1 if ctx.variant % 2 == 0 else 0) if door_on else -1
+        if e is ctx.side:  # the side door (if any) sits at the end away from the corner shop's front
+            door_i = n_pane - 1 if door_i >= 0 else -1
         wh = min(2.5, gh * 0.62)
         for i in range(n_pane):
             s = 0.5 + pane * (i + 0.5)
@@ -169,6 +176,8 @@ class CommercialBuilding(BuildingBase):
         self.flat_roof(ctx, parts, cornice=0.6, parapet=0.9)
         if not ctx.st.gym and ctx.front.L > 5:
             brackets(b, ctx.front, ctx.st, ctx.h, color=ctx.st.cornice)
+            if ctx.side is not None:
+                brackets(b, ctx.side, ctx.st, ctx.h, color=ctx.st.cornice)
         self.roof_units(ctx, b, pitch=12.0, max_n=60)
         if 60 < ctx.poly.area < 220 and ctx.variant != 1:
             p = ctx.poly.representative_point()

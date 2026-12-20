@@ -87,3 +87,22 @@ def test_regen_reproduces_asset(cli, tmp_path):
     assert "regen:" in res.output
     assert usdc.exists() and usdc.read_bytes() == before
     assert usdio.get_layer_meta(out)["command"][0] == "generate"
+
+
+def test_corner_lot_side_edge():
+    """A footprint touching two streets gets a `side_pt` and street treatment on that second edge."""
+    from shapely.geometry import LineString, box
+
+    from scad_city.assets.building import list_edges, street_front_edge, street_side_edge
+    from scad_city.plan import street_front
+
+    poly = box(0, 0, 20, 12)
+    streets = LineString([(-6, -6), (26, -6)]).union(LineString([(26, -6), (26, 20)]))
+    fr = street_front(poly, streets)
+    assert "front_pt" in fr and "side_pt" in fr and fr["front_pt"] != fr["side_pt"]
+    edges = list_edges(poly)
+    front = street_front_edge(poly, edges, fr)
+    side = street_side_edge(poly, edges, fr, front)
+    assert side is not None and side.idx != front.idx
+    assert abs(side.n[0] * front.n[0] + side.n[1] * front.n[1]) < 0.1
+    assert "side_pt" not in street_front(poly, LineString([(-6, -6), (26, -6)]))
