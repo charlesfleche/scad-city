@@ -72,9 +72,11 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
     gx0, gx1 = -cell / 2, (cols - 0.5) * cell
     gy0, gy1 = -(rows - 0.5) * cell, cell / 2
     center = ((gx0 + gx1) / 2, (gy0 + gy1) / 2, 0)
-    if t.kind == "aggregate":  # the sample carries its own diorama slab
+    if t.kind == "aggregate":
         floor = -8.0
-        radius = max(gx1 - gx0, gy1 - gy0) / 2 * 0.62
+        radius = max(gx1 - gx0, gy1 - gy0) / 2 * 0.8
+        if t.name != "ground":  # the ground sample carries its own diorama slab
+            _slab(stage, gx0, gy0, gx1, gy1, cell, 0, 0, gx0, gy1, ztop=-0.03)
     else:
         floor = -SLAB
         pad = cell * 0.12
@@ -98,7 +100,7 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
 SLAB = 1.2
 
 
-def _slab(stage, x0, y0, x1, y1, cell, cols, rows, gx0, gy1):
+def _slab(stage, x0, y0, x1, y1, cell, cols, rows, gx0, gy1, ztop=0.0):
     """Small diorama slab: earthy sides, light top with a checkerboard of cell tiles."""
     soil, top = np.array(hex_color("#7a5a3c"), dtype=np.float32), hex_color("#e6dcc0")
     tiles = [("#efe6cc", "#e1d6b6"), ]
@@ -111,7 +113,7 @@ def _slab(stage, x0, y0, x1, y1, cell, cols, rows, gx0, gy1):
         col.extend([c] * 4)
         tri.extend([(o, o + 1, o + 2), (o, o + 2, o + 3)])
 
-    z0, z1 = -SLAB, 0.0
+    z0, z1 = ztop - SLAB, ztop
     quad([(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)], (0, 0, 1), top)
     quad([(x0, y0, z0), (x0, y0, z1), (x1, y0, z1), (x1, y0, z0)], (0, -1, 0), soil)
     quad([(x1, y0, z0), (x1, y0, z1), (x1, y1, z1), (x1, y1, z0)], (1, 0, 0), soil)
@@ -123,7 +125,7 @@ def _slab(stage, x0, y0, x1, y1, cell, cols, rows, gx0, gy1):
                 continue
             cx, cy = c * cell, -r * cell
             h = cell * 0.5
-            quad([(cx - h, cy - h, 0.01), (cx + h, cy - h, 0.01), (cx + h, cy + h, 0.01), (cx - h, cy + h, 0.01)],
+            quad([(cx - h, cy - h, ztop + 0.01), (cx + h, cy - h, ztop + 0.01), (cx + h, cy + h, ztop + 0.01), (cx - h, cy + h, ztop + 0.01)],
                  (0, 0, 1), hex_color(tiles[0][0]))
     del tiles, gx0, gy1
     mesh = Mesh(np.array(pts, dtype=np.float32), np.array(tri, dtype=np.int32),

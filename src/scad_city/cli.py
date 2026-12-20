@@ -97,15 +97,21 @@ def plan(svg_file, output, depfile):
 
 # ---- generation steps (run by ninja) ---------------------------------------------------
 @main.command("asset")
-@click.argument("spec", type=click.Path(exists=True))
-@click.option("-o", "--output", required=True, help="<key>.usda (variant .usdc files go alongside)")
-def asset_cmd(spec, output):
-    """Generate an asset (all variants) from a param spec JSON."""
+@click.argument("specs", nargs=-1, required=True, type=click.Path(exists=True))
+@click.option("-o", "--output", default=None, help="<key>.usda (single spec; .vN.usdc files go alongside)")
+@click.option("--outdir", default=None, help="Batch mode: write <outdir>/<key>.usda for every spec")
+def asset_cmd(specs, output, outdir):
+    """Generate assets (all variants) from param spec JSON files."""
     from .assetgen import argv, build_asset, load_spec
 
-    meshes = build_asset(load_spec(spec), output, argv())
-    if sys.stdout.isatty():  # keep ninja output quiet
-        click.echo(f"{output}: {sum(m.triangle_count for m in meshes)} triangles, {len(meshes)} variants")
+    if (output is None) == (outdir is None) or (output and len(specs) > 1):
+        raise click.UsageError("use either -o with one spec, or --outdir with any number")
+    for spec in specs:
+        s = load_spec(spec)
+        out = output or str(Path(outdir) / f"{s['key']}.usda")
+        meshes = build_asset(s, out, argv())
+        if sys.stdout.isatty():  # keep ninja output quiet
+            click.echo(f"{out}: {sum(m.triangle_count for m in meshes)} triangles, {len(meshes)} variants")
 
 
 main.add_command(asset_cmd, "library")
@@ -149,7 +155,7 @@ def scene(scene_json, layers, output):
     from .assetgen import argv
 
     m = json.loads(Path(scene_json).read_text())
-    usdio.write_scene(output, list(layers), m["center"], m["radius"] * 0.7,
+    usdio.write_scene(output, list(layers), m["center"], m["radius"] * 0.66,
                       {"command": argv(), "area": m["area"], "seed": m["seed"]})
 
 

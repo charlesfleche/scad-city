@@ -103,7 +103,7 @@ class Ground(AssetType):
               {"rings": [[(5, -30), (35, -30), (35, 0), (5, 0)]], "params": {"landuse": "industrial"}},
               {"rings": [[(-30, 20), (30, 20), (30, 35), (-30, 35)]], "params": {"landuse": "residential"}},
               {"rings": [[(10, 5), (30, 5), (30, 15), (10, 15)]], "params": {"landuse": "parking"}}]
-        water = [{"rings": [[(-40, 12), (40, 12), (40, 18), (-40, 18)]]}]
+        water = []
         return sh, ext, water
 
 

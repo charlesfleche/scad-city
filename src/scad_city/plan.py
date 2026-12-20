@@ -12,9 +12,10 @@ from shapely.ops import unary_union
 
 from . import registry, svgdoc
 from .assets.base import Shape
-from .util import make_rng, slug, write_if_changed, write_json_if_changed
+from .util import make_rng, short_hash, slug, write_if_changed, write_json_if_changed
 
 CMD = "uv run --no-sync scad-city"
+BATCH = 8  # footprint assets per ninja edge
 
 
 def _r(v: float) -> float:
@@ -139,6 +140,8 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
                     "instanceable": True, "type": name, "meta": {"id": s.id, "params": p}})
         else:  # footprint
             used = set()
+            batches: dict[int, list[tuple[str, str, int]]] = defaultdict(list)
+            nbatch = max(1, math.ceil(len(shapes) / BATCH))
             for s in shapes:
                 key = slug(s.id)
                 while key in used:
@@ -159,11 +162,20 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
                         "variants": t.variant_count, "params": params, "origin": [_r(c.x), _r(c.y)]}
                 sp = build / "params" / name / f"{key}.json"
                 write_json_if_changed(sp, spec)
-                add_edge("asset", sp, key, t.variant_count)
+                batches[int(short_hash(key, 6), 16) % nbatch].append((str(sp), key, t.variant_count))
                 layer_items[t.layer].append({
                     "name": key, "asset": str(tdir / f"{key}.usda"),
                     "variant": f"v{rng.randrange(t.variant_count)}", "position": [_r(c.x), _r(c.y), 0],
                     "type": name, "meta": {"id": s.id, "svg_params": s.params}})
+            # one ninja edge per batch: python + build123d start-up dominates small assets
+            for i, members in sorted(batches.items()):
+                members.sort()
+                bouts = []
+                for _, key, nvar in members:
+                    bouts += [str(tdir / f"{key}.usda")] + [str(tdir / f"{key}.v{v}.usdc") for v in range(nvar)]
+                outs.extend(bouts)
+                edges.append(f"build {' '.join(bouts)}: batch {' '.join(m[0] for m in members)} | {deps}\n"
+                             f"  outdir = {tdir}\n")
         phonies[name] = outs
 
     # layers + scene
@@ -174,7 +186,8 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
         write_json_if_changed(lp, {"layer": layer, "items": items, "seed": seed})
         lf = build / "scene" / "layers" / f"{layer}.usda"
         layer_files.append(str(lf))
-        edges.append(f"build {lf}: layer {lp} | {core}\n")
+        deps_l = " ".join(f"assets_{n}" for n, t in types.items() if t.layer == layer and n in phonies)
+        edges.append(f"build {lf}: layer {lp} | {core} || {deps_l}\n")
     sj = build / "params" / "scene.json"
     write_json_if_changed(sj, {"area": doc.area, "seed": seed, "center": [_r(v) for v in center],
                                "radius": _r(radius), "layers": list(layer_items), "svg": str(svg_path)})
@@ -209,6 +222,9 @@ width = 1200
 rule asset
   command = {CMD} asset $in -o $usda
   description = ASSET $usda
+rule batch
+  command = {CMD} asset $in --outdir $outdir
+  description = ASSETS $outdir ($in)
 rule library
   command = {CMD} asset $in -o $usda
   description = LIBRARY $usda
