@@ -44,7 +44,7 @@ class ResidentialBuilding(BuildingBase):
             cornice = trim
         wall = shade(wall, rng.uniform(0.96, 1.04))
         return Style(wall=wall, trim=trim, cornice=cornice, frame=trim, parapet=shade(wall, 0.92),
-                     plinth=hex_color("#8f8579"), roof=hex_color(palette.TAR),
+                     plinth=hex_color("#8f8579"), roof=hex_color((palette.ROOFS_WARM + palette.ROOFS_COOL)[(base * 3 + variant * 4 + rng.randint(0, 2)) % 10]),
                      glass=hex_color(palette.GLASS[variant % 3]), glass_alt=hex_color(palette.GLASS_WARM),
                      door=hex_color(palette.DOORS[rng.randint(0, 4)]),
                      stair=hex_color(["#3d3d48", "#4a3a35", "#2f4a45"][rng.randint(0, 2)]),
@@ -165,6 +165,21 @@ class ResidentialBuilding(BuildingBase):
 
     def roof(self, ctx, parts, b):
         self.flat_roof(ctx, parts)
+        # brick chimney + roof hatch
+        st, h, rng = ctx.st, ctx.h, ctx.rng
+        inner = ctx.poly.buffer(-1.8)
+        if inner.is_empty:
+            return
+        x0, y0, x1, y1 = inner.bounds
+        for i in range(2):
+            p = inner.representative_point() if i == 0 else inner.centroid
+            if not inner.contains(p):
+                continue
+            if i == 0:
+                b.box((p.x, p.y), (1, 0), (0, 1), -0.45, 0.45, -0.45, 0.45, h + 0.1, h + 2.0, hex_color("#a8503c"))
+                b.box((p.x, p.y), (1, 0), (0, 1), -0.6, 0.6, -0.6, 0.6, h + 2.0, h + 2.2, hex_color("#6a5a55"))
+            elif rng.random() < 0.6:
+                b.box((p.x + 1.2, p.y), (1, 0), (0, 1), -0.7, 0.7, -0.5, 0.5, h + 0.1, h + 0.7, hex_color("#cfc8bb"))
         if ctx.poly.area > 40:
             p = ctx.poly.representative_point()
             b.box((p.x, p.y), (1, 0), (0, 1), -1.1, 1.1, -1.1, 1.1, ctx.h + 0.1, ctx.h + 1.4,

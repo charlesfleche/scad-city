@@ -29,7 +29,7 @@ class Tree(AssetType):
         Param("shape", str, "round", "Canopy shape", choices=["round", "round", "cone"]),
         Param("angle", float, 0.0, "Rotation around Z (deg), placement only", range=(0, 360),
               from_svg=True, placement=True),
-        Param("scale", float, 1.0, "Uniform scale, placement only", range=(0.85, 1.2),
+        Param("scale", float, 1.0, "Uniform scale, placement only (stylized 1.3x exaggeration)", range=(1.1, 1.55),
               from_svg=True, placement=True),
     ]
 
@@ -77,7 +77,7 @@ class Tree(AssetType):
         from shapely.geometry import LineString
         from shapely.ops import unary_union
 
-        MIN_DIST, CLUMP_STEP = 7.0, 32.0
+        MIN_DIST, CLUMP_STEP = 8.0, 34.0
         out = []
         placed = [s.rings[0][0] for s in shapes_by_asset.get(self.name, [])]
         lines = []

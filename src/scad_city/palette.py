@@ -53,3 +53,8 @@ COPPER = "#5fae98"
 SLATE = "#5b6272"
 TAR = "#6a6c76"
 IRON = "#46464f"
+
+# roof colors: light and colorful so the diorama reads from above
+ROOFS_WARM = ["#e2a98a", "#d98f6c", "#e8c08a", "#ddd0b0", "#c9c2b8"]       # terracotta, sand, warm grey
+ROOFS_COOL = ["#7f9bc2", "#6fb3b0", "#9aa7bd", "#b9c4d0", "#8fb8a8"]       # slate blue, teal, ...
+ROOFS_BIG = ["#d6d3cc", "#cfd6d8", "#dcd2bc"]                              # big flat commercial/industrial

@@ -36,7 +36,7 @@ class IndustrialBuilding(BuildingBase):
         wall = shade(wall, rng.uniform(0.96, 1.04))
         stone = c(palette.TRIM_STONE)
         return Style(wall=wall, trim=stone, cornice=stone, frame=c("#e9dfc6") if variant != 1 else c("#7c8a96"),
-                     parapet=shade(wall, 0.9), plinth=shade(wall, 0.6), roof=c("#868892"),
+                     parapet=shade(wall, 0.9), plinth=shade(wall, 0.6), roof=c((palette.ROOFS_BIG if poly.area > 1200 else palette.ROOFS_BIG + palette.ROOFS_COOL[:2] + palette.ROOFS_WARM[:2])[(base + variant * 3) % (3 if poly.area > 1200 else 7)]),
                      glass=c(palette.GLASS[variant % 3]), glass_alt=c(palette.GLASS_WARM), door=c("#4a4a52"))
 
     def floor_count(self, h):
@@ -79,6 +79,7 @@ class IndustrialBuilding(BuildingBase):
             self.sawtooth(ctx, b, info)
         else:
             self.roof_boxes(ctx, parts, b)
+            self.roof_units(ctx, b, pitch=13.0, max_n=40)
         if v == 2 or (v == 0 and poly.area > 500) or (v == 1 and not saw and poly.area > 300):
             self.stack_or_tank(ctx, parts, b, tank=(v != 0))
 

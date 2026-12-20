@@ -16,8 +16,8 @@ from .base import AssetType, Param, Part
 from .ground import rings_to_polygon
 
 # carriageway widths (m)
-WIDTHS = {"motorway": 14, "trunk": 12, "primary": 12, "secondary": 10, "tertiary": 8.5,
-          "unclassified": 7, "residential": 7, "living_street": 5, "service": 3.5,
+WIDTHS = {"motorway": 13, "trunk": 11, "primary": 11, "secondary": 8.5, "tertiary": 7.5,
+          "unclassified": 6.5, "residential": 6.0, "living_street": 5, "service": 3.2,
           "motorway_link": 6, "trunk_link": 6, "primary_link": 6, "secondary_link": 6,
           "tertiary_link": 6}
 # non-motorized ways
@@ -26,13 +26,13 @@ NO_SIDEWALK = {"service", "motorway", "motorway_link", "trunk_link", "primary_li
                "secondary_link", "tertiary_link"}
 DROP_SERVICE = {"driveway", "drive-through", "emergency_access"}  # parking_aisle -> parking surface
 
-ASPHALT = "#4d5465"
-SIDEWALK = "#d9d3c2"
+ASPHALT = "#8a8780"
+SIDEWALK = "#eee8d8"
 PATH_SAND = "#e6cb8f"
 CYCLE = "#d79a86"
-STRIPE = "#f4f1e6"
-PARKING = "#6f7587"
-CURB = 0.15
+STRIPE = "#fbf8ee"
+PARKING = "#a8a49a"
+CURB = 0.22
 ROAD_TOP = 0.08
 DECK_BOTTOM = -0.5
 
@@ -50,7 +50,7 @@ class Road(AssetType):
         Param("width", float, 7.0, "Carriageway / path width in meters", range=(1.5, 14), from_svg=True),
         Param("footway", str, "", "OSM footway subtype (crossing is drawn as a zebra)", from_svg=True),
         Param("service", str, "", "OSM service subtype (parking_aisle becomes a parking surface)", from_svg=True),
-        Param("sidewalk", float, 1.8, "Sidewalk width on each side (m)", range=(1.8, 1.8)),
+        Param("sidewalk", float, 2.4, "Sidewalk width on each side (m)", range=(2.4, 2.4)),
     ]
 
     def overpass(self):
@@ -94,8 +94,8 @@ class Road(AssetType):
                 else:
                     (cycle if hw == "cycleway" else paths).append(line.buffer(w / 2, cap_style=2, quad_segs=1))
                 continue
-            if p.get("service") == "parking_aisle":  # stalls on both sides: one parking surface
-                aisles.append(line.buffer(5.0, cap_style=2, join_style=1, quad_segs=2))
+            if p.get("service") == "parking_aisle":  # stalls on both sides: one merged parking surface
+                aisles.append(line.buffer(8.5, cap_style=2, join_style=1, quad_segs=2))
                 continue
             car.append(line.buffer(w / 2, cap_style=2, join_style=1, quad_segs=2))
             if hw not in NO_SIDEWALK:

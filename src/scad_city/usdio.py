@@ -228,14 +228,16 @@ def add_backdrop(stage: Usd.Stage, center, radius: float, z: float, color="#bcd3
     define_mesh(stage, "/World/backdrop/mesh", mesh)
 
 
-def add_cameras(stage: Usd.Stage, center, radius: float):
+def add_cameras(stage: Usd.Stage, center, radius: float, focus=None):
     """`iso`: 3/4 diorama view (50 deg down, long lens, from the south-west); `top`: map view."""
     UsdGeom.Scope.Define(stage, "/World/cameras")
     add_camera(stage, "/World/cameras/iso", center, radius, elevation=48, azimuth=-12, focal=85)
     add_camera(stage, "/World/cameras/top", center, radius * 1.15, elevation=89.9, azimuth=0, aspect=16 / 9)
+    if focus:  # `close`: ~100 m from the point of interest (churches/park), 35 deg down
+        add_camera(stage, "/World/cameras/close", (focus[0], focus[1], 0), 26.0, elevation=36, azimuth=-15, focal=50)
 
 
-def write_scene(path: str | Path, layer_paths: list[str], center, radius: float, meta: dict):
+def write_scene(path: str | Path, layer_paths: list[str], center, radius: float, meta: dict, focus=None):
     """Scene root: sublayers + cameras + lights."""
     stage = new_stage(path)
     world = UsdGeom.Xform.Define(stage, "/World")
@@ -243,7 +245,7 @@ def write_scene(path: str | Path, layer_paths: list[str], center, radius: float,
     root = stage.GetRootLayer()
     for lp in layer_paths:
         root.subLayerPaths.append(rel(path, lp))
-    add_cameras(stage, center, radius)
+    add_cameras(stage, center, radius, focus)
     add_lights(stage)
     add_backdrop(stage, center, radius, -8.0 - 0.02)
     set_layer_meta(stage, meta)

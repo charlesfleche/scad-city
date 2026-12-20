@@ -393,6 +393,33 @@ class BuildingBase(AssetType):
     def roof(self, ctx, parts, b):
         self.flat_roof(ctx, parts)
 
+    def roof_units(self, ctx, b, pitch=11.0, max_n=48, light=True):
+        """Grid of HVAC boxes (with a fan disc on top) on big flat roofs; skips the border."""
+        from shapely.geometry import box as sbox
+
+        poly, h, rng = ctx.poly, ctx.h, ctx.rng
+        if poly.area < 220:
+            return
+        inner = poly.buffer(-2.5)
+        if inner.is_empty:
+            return
+        x0, y0, x1, y1 = poly.bounds
+        while (x1 - x0) / pitch * (y1 - y0) / pitch > max_n * 1.6:
+            pitch *= 1.25
+        body, fan = hex_color("#d9dbe0"), hex_color("#8c929c")
+        n, x = 0, x0 + pitch / 2
+        while x < x1 and n < max_n:
+            y = y0 + pitch / 2
+            while y < y1 and n < max_n:
+                sx, sy = rng.uniform(1.8, 2.8), rng.uniform(1.6, 2.4)
+                if inner.contains(sbox(x - sx / 2, y - sy / 2, x + sx / 2, y + sy / 2)):
+                    hh = rng.uniform(0.9, 1.4)
+                    b.box((x, y), (1, 0), (0, 1), -sx / 2, sx / 2, -sy / 2, sy / 2, h + 0.1, h + 0.1 + hh, body)
+                    b.box((x, y), (1, 0), (0, 1), -sx / 3, sx / 3, -sy / 3, sy / 3, h + 0.1 + hh, h + 0.2 + hh, fan)
+                    n += 1
+                y += pitch
+            x += pitch
+
     def flat_roof(self, ctx, parts, cornice=0.7, overhang=0.35, parapet=0.8, cap=True):
         """Thick cornice band + parapet ring + tar roof surface."""
         st, poly, h = ctx.st, ctx.poly, ctx.h

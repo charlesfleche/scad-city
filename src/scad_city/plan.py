@@ -37,7 +37,11 @@ def cull_shapes(shapes: list[Shape], kind: str, cull) -> list[Shape]:
             if cull.contains(Point(*s.rings[0][0])):
                 out.append(s)
         elif kind == "footprint":
-            if cull.contains(Polygon(s.rings[0], s.rings[1:]).centroid):
+            # must lie fully inside the slab (small tolerance for shared edges)
+            poly = Polygon(s.rings[0], s.rings[1:])
+            if not poly.is_valid:
+                poly = poly.buffer(0)
+            if cull.buffer(0.3).contains(poly):
                 out.append(s)
         else:
             geom = (Polygon(s.rings[0], s.rings[1:]) if s.kind == "polygon" else LineString(s.rings[0]))
@@ -85,6 +89,14 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
     radius = math.hypot(x1 - x0, y1 - y0) / 2
 
     culled = {n: cull_shapes(by_type.get(n, []), t.kind, cull) for n, t in types.items()}
+    # service roads inside parking lots are part of the parking surface: drop them
+    parkings = unary_union([Polygon(g.rings[0], g.rings[1:]).buffer(0) for g in culled.get("ground", [])
+                            if g.params.get("landuse") == "parking"] or [Polygon()])
+    if not parkings.is_empty and "road" in culled:
+        culled["road"] = [r for r in culled["road"]
+                          if not (r.params.get("highway") == "service" and r.kind == "polyline"
+                                  and LineString(r.rings[0]).intersection(parkings).length
+                                  > 0.6 * LineString(r.rings[0]).length)]
     water = [{"rings": _rings(s.rings)} for s in culled.get("water", [])]
 
     edges: list[str] = []
@@ -188,16 +200,18 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
         layer_files.append(str(lf))
         deps_l = " ".join(f"assets_{n}" for n, t in types.items() if t.layer == layer and n in phonies)
         edges.append(f"build {lf}: layer {lp} | {core} || {deps_l}\n")
+    civic = [Polygon(g.rings[0]).centroid for g in culled.get("building_civic", [])]
+    focus = [_r(sum(p.x for p in civic) / len(civic)), _r(sum(p.y for p in civic) / len(civic))] if civic else center
     sj = build / "params" / "scene.json"
     write_json_if_changed(sj, {"area": doc.area, "seed": seed, "center": [_r(v) for v in center],
-                               "radius": _r(radius), "layers": list(layer_items), "svg": str(svg_path)})
+                               "radius": _r(radius), "focus": focus, "layers": list(layer_items), "svg": str(svg_path)})
     scene = build / "scene" / "scene.usda"
     asset_deps = " ".join(f"assets_{n}" for n in phonies)
     edges.append(f"build {scene}: scene {sj} {' '.join(layer_files)} | {core}\n")
     for n, outs in phonies.items():
         edges.append(f"build assets_{n}: phony {' '.join(outs)}\n")
     all_targets = [str(scene)]
-    for cam, png in (("iso", "scene"), ("top", "scene_top")):
+    for cam, png in (("iso", "scene"), ("top", "scene_top"), ("close", "scene_close")):
         out = build / "renders" / f"{png}.png"
         edges.append(f"build {out}: render {scene} | {asset_deps}\n  camera = /World/cameras/{cam}\n"
                      f"  width = 1600\n")

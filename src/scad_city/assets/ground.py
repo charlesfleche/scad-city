@@ -22,7 +22,7 @@ LANDUSE_COLORS = {
     "park": "#6cc556", "garden": "#6cc556", "grass": "#7fcf5e", "recreation_ground": "#8bd46a",
     "playground": "#b9df72", "pitch": "#5fc06a", "forest": "#4fae58", "wood": "#4fae58",
     "village_green": "#7fd05e", "cemetery": "#8fc97a", "meadow": "#9ad978", "scrub": "#7fc060",
-    "parking": "#7a8090", "industrial": "#c4b8a2", "railway": "#9c9487", "retail": "#d9c0b4",
+    "parking": "#a8a49a", "industrial": "#c4b8a2", "railway": "#9c9487", "retail": "#d9c0b4",
     "commercial": "#d9c9b4", "residential": "#b5d88a", "construction": "#d1b990",
     "brownfield": "#cdb98f", "default": "#b5d88a",
 }

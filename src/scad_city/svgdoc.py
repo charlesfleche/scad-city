@@ -215,7 +215,7 @@ def read_svg(path) -> SceneSvg:
             if not got:
                 continue
             kind, rings = got
-            params = {k[len(NS_CITY) + 3:]: v for k, v in el.attrib.items()
+            params = {k[len(NS_CITY) + 4:]: v for k, v in el.attrib.items()
                       if k.startswith(f"{{{NS_CITY}}}p-")}
             ident = el.get(_c("id")) or "hand/" + short_hash(repr(rings))
             doc.shapes.append(Shape(kind, rings, params, ident, asset))

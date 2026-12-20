@@ -30,7 +30,7 @@ class CommercialBuilding(BuildingBase):
         aw = [c(palette.AWNINGS[(base + variant + i) % 5]) for i in range(2)]
         return Style(wall=wall, trim=c(palette.TRIM_LIGHT), cornice=shade(wall, 0.72) if variant else c(palette.TRIM_LIGHT),
                      frame=c(palette.TRIM_LIGHT), parapet=shade(wall, 0.95),
-                     plinth=c("#7d7a80"), roof=c(palette.TAR), glass=c(palette.GLASS[variant % 3]),
+                     plinth=c("#7d7a80"), roof=c((palette.ROOFS_BIG if poly.area > 1200 else palette.ROOFS_BIG + palette.ROOFS_COOL[:2] + palette.ROOFS_WARM[:2])[(base + variant * 2) % (3 if poly.area > 1200 else 7)]), glass=c(palette.GLASS[variant % 3]),
                      glass_alt=c(palette.GLASS_WARM), door=c(palette.DOORS[(base + variant) % 5]),
                      awning=aw, sign=shade(c(palette.IRON), 1.1) if variant != 1 else c("#6b4a35"))
 
@@ -95,7 +95,8 @@ class CommercialBuilding(BuildingBase):
 
     def roof(self, ctx, parts, b):
         self.flat_roof(ctx, parts, cornice=0.6, parapet=0.9)
-        if ctx.poly.area > 60 and ctx.variant != 1:
+        self.roof_units(ctx, b, pitch=12.0, max_n=60)
+        if 60 < ctx.poly.area < 220 and ctx.variant != 1:
             p = ctx.poly.representative_point()
             b.box((p.x, p.y), (1, 0), (0, 1), -1.2, 1.2, -1.0, 1.0, ctx.h + 0.1, ctx.h + 1.5,
                   hex_color("#8a8a90"))

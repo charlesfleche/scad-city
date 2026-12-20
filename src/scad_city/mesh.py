@@ -5,6 +5,7 @@ build123d is imported lazily so planning commands stay fast.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 import numpy as np
@@ -13,6 +14,12 @@ from .assets.base import Part
 
 TOLERANCE = 0.12  # meters, coarse on purpose (low-poly look)
 ANGULAR = 0.55  # radians
+# Fake ambient occlusion baked in vertex colors: factor AO_MIN at z<=0 up to 1.0 at z>=AO_HEIGHT,
+# tops slightly brightened. Disable with SCAD_CITY_AO=0.
+AO_ENABLED = os.environ.get("SCAD_CITY_AO", "1") != "0"
+AO_MIN = 0.7
+AO_HEIGHT = 3.0
+TOP_BOOST = 1.03
 
 
 @dataclass
@@ -54,8 +61,18 @@ def tessellate(parts: list[Part], tolerance: float = TOLERANCE, angular: float =
         np.add.at(normals, triangles[:, i], fn)
     ln = np.linalg.norm(normals, axis=1, keepdims=True)
     normals = np.where(ln > 1e-12, normals / np.maximum(ln, 1e-12), [0, 0, 1])
+    if AO_ENABLED:
+        colors = apply_ao(points, normals, colors)
     return Mesh(points.astype(np.float32), triangles.astype(np.int32),
                 normals.astype(np.float32), colors)
+
+
+def apply_ao(points, normals, colors, ao_min: float = AO_MIN, height: float = AO_HEIGHT):
+    """Darken colors near z=0 (ground contact) and slightly brighten upward-facing vertices."""
+    k = ao_min + (1 - ao_min) * np.clip(points[:, 2:3] / height, 0, 1)
+    up = normals[:, 2:3] > 0.7  # horizontal surfaces (ground, roads, roofs) are not occluded
+    k = np.where(up, TOP_BOOST, k)
+    return np.clip(colors * k, 0, 1).astype(np.float32)
 
 
 # ---- modeling helpers (all return build123d shapes, z up) -------------------------------
