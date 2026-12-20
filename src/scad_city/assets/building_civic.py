@@ -24,7 +24,9 @@ VARIANTS = [
     dict(name="twin_towers_gothic", wall="LIMESTONE", roof="TIN_DARK", tower="twin", spire="octagon", arch="pointed", buttress=True),
     dict(name="romanesque_belfry", wall="LIMESTONE_WARM", roof="SLATE", tower="single", spire="low", arch="round", buttress=False),
     dict(name="copper_spire", wall="LIMESTONE", roof="COPPER", tower="single", spire="octagon_tall", arch="pointed", buttress=True),
-    dict(name="brick_parish_church", wall="BRICK_DARK", roof="TIN", tower="single", spire="pyramid", arch="round", buttress=False),
+    dict(name="brick_parish_church", wall="BRICK", roof="SLATE", tower="single", spire="pyramid", arch="round", buttress=False),
+    dict(name="twin_copper_towers", wall="LIMESTONE", roof="COPPER", tower="twin", spire="octagon_tall", arch="pointed", buttress=True),
+    dict(name="red_brick_ex_church_cupola", wall="BRICK_DARK", roof="SLATE", tower="single", spire="low", arch="pointed", buttress=False),
     dict(name="onion_dome_chapel", wall="CREAM", roof="TIN_DARK", tower="domes", spire="none", arch="round", buttress=False),
 ]
 

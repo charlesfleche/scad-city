@@ -73,3 +73,21 @@ CONCRETE_LIGHT = "#bdbab2"
 CONCRETE_DARK = "#8f8d88"
 HOLDS = ["#e63946", "#f4a261", "#ffd23f", "#2ec4b6", "#4361ee", "#9b5de5", "#f15bb5", "#80ed99"]
 WOOD_POLE = "#6a5238"
+
+# --- moodboard palette (docs/MOODBOARD.md section 4): Pointe-Saint-Charles materials in EoW saturation ---
+BRICK = ["#a5503a", "#b0583f", "#9a4a36", "#b4613f", "#a85a42", "#ad5640"]            # red-orange
+BRICK_BROWN = ["#7a4b3a", "#84523f", "#6e4334", "#8a5842"]
+BRICK_YELLOW = ["#c9a66b", "#d0ad72", "#c4a062"]
+BRICK_DARK = ["#7a3b2e", "#6e3a30", "#84402f"]
+BRICK_FACTORY = ["#9a5a46", "#8f4f3c", "#a46248", "#95573f", "#9d5c44"]
+PASTEL = ["#d8c9a6", "#cfd8c8", "#e0b8a8", "#b8c8d4", "#d9bfb0", "#c9d6b8"]  # muted clapboard siding
+ROOFS_TAR = ["#5a5a5e", "#66666b", "#4f5258", "#6a655e", "#4c5160", "#74706c"]  # flat tar / slate roofs
+SIDEWALK_WARM = "#cfc8ba"
+LIMESTONE = ["#9a9a92", "#a6a69c", "#8f8f88", "#a2a198"]       # Saint-Charles grey cut stone
+LIMESTONE_WARM = ["#b5ab94", "#aba18a"]
+COPPER = "#6fa79a"                                              # green copper caps
+SLATE = "#4c5160"                                               # slate gables
+CONCRETE_LIGHT = "#c9c6bc"     # silo concrete
+CONCRETE_DARK = "#a8a59a"      # stains / top ring
+IRON_BLACK = "#2b2f2b"
+IRON_GREEN = "#2b3a30"

@@ -208,18 +208,20 @@ def write_layer(path: str | Path, layer: str, items: list[dict], meta: dict):
 
 
 def add_lights(stage: Usd.Stage, root="/World"):
-    """Warm sun from the south-west (camera side, shadows fall to the north-east) + cool sky dome."""
+    """Moodboard lighting (docs/MOODBOARD.md 4.10): warm key sun (#FFE2B0, 45-55 deg elevation, from the
+    camera-side south-west so shadows fall to the north-east) + strong cool sky dome (#A8CCF5).
+    Prim names are stable (/World/lights/sun, /World/lights/sky): the animated sun layer overrides them."""
     sun = UsdLux.DistantLight.Define(stage, f"{root}/lights/sun")
-    sun.CreateIntensityAttr(2.4)
-    sun.CreateColorAttr(Gf.Vec3f(1.0, 0.92, 0.80))
-    sun.CreateAngleAttr(1.0)
+    sun.CreateIntensityAttr(3.2)
+    sun.CreateColorAttr(Gf.Vec3f(1.0, 0.886, 0.69))
+    sun.CreateAngleAttr(1.2)
     shadow = UsdLux.ShadowAPI.Apply(sun.GetPrim())
     shadow.CreateShadowEnableAttr(True)
     xf = UsdGeom.Xformable(sun)
     xf.AddRotateXYZOp().Set(Gf.Vec3f(50, 0, -30))  # lights along -Z of its frame
     dome = UsdLux.DomeLight.Define(stage, f"{root}/lights/sky")
-    dome.CreateIntensityAttr(1.1)
-    dome.CreateColorAttr(Gf.Vec3f(0.70, 0.82, 1.0))
+    dome.CreateIntensityAttr(1.3)
+    dome.CreateColorAttr(Gf.Vec3f(0.66, 0.80, 0.96))
 
 
 def add_camera(stage: Usd.Stage, path: str, center, radius: float, elevation=50.0,

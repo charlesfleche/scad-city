@@ -53,9 +53,9 @@ class ResidentialBuilding(BuildingBase):
             cornice = trim if cfg["wall"] in ("BRICK", "CREAM") else shade(trim, 0.95)
         wall = shade(wall, rng.uniform(0.96, 1.04))
         iron = (0.97, 0.97, 0.95) if cfg["iron"] == "WHITE" else c(getattr(palette, cfg["iron"]))
-        roofs = palette.ROOFS_WARM + palette.ROOFS_COOL
+        roofs = palette.ROOFS_TAR
         return Style(wall=wall, trim=trim, cornice=cornice, frame=trim, parapet=shade(wall, 0.92),
-                     plinth=c("#8f8579"), roof=c(roofs[(base * 3 + variant * 4 + rng.randint(0, 2)) % 10]),
+                     plinth=c("#8f8579"), roof=c(roofs[(base * 3 + variant * 4 + rng.randint(0, 2)) % len(roofs)]),
                      glass=c(palette.GLASS[variant % 3]), glass_alt=c(palette.GLASS_WARM),
                      door=c(palette.DOORS[rng.randint(0, 4)]), stair=iron, conc=c("#c4bcae"),
                      siding=siding, cfg=cfg)
@@ -77,7 +77,7 @@ class ResidentialBuilding(BuildingBase):
                 continue
             self.edge_windows(ctx, b, e, full=e.idx == front.idx, plan=plan)
             if e.L > 3:  # brick variation on every wall
-                brick_patches(b, e, st, rng, int(e.L * (1.6 if e.idx == front.idx else 0.8)), 0.9,
+                brick_patches(b, e, st, rng, int(e.L * (0.9 if e.idx == front.idx else 0.4)), 0.9,
                               ctx.h - 1.0, st.wall)
         if st.siding:
             self.siding_lines(ctx, b, front)
@@ -139,8 +139,8 @@ class ResidentialBuilding(BuildingBase):
     def edge_windows(self, ctx, b, e, full, plan):
         st, hf, rng = ctx.st, ctx.hf, ctx.rng
         wh = min(2.3, hf * 0.64)
-        w = 1.45
-        centers = bay_centers(e.L, 2.7 if full else 4.2, w + 0.5, margin=1.0, max_n=4 if e.L < 30 else 12)
+        w = 1.6  # fewer, bigger windows (about 2 per floor on a plex front)
+        centers = bay_centers(e.L, 3.3 if full else 5.2, w + 0.5, margin=1.0, max_n=3 if e.L < 30 else 10)
         if not centers:
             return
         door_s = [plan["s_g"]] if full else []

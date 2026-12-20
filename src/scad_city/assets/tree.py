@@ -1,4 +1,4 @@
-"""Trees: cylinder trunk + sphere (or cone) canopy, deliberately low-poly."""
+"""Trees, Echoes-of-Wisdom style: short chunky trunk, stacked scalloped leaf layers (dark underside, light top), layered pines."""
 
 from __future__ import annotations
 
@@ -21,8 +21,6 @@ class Tree(AssetType):
     layer = "vegetation"
     kind = "instanced"
     geometry = "point"
-    variant_names = ["round", "round_large", "round_small", "columnar", "conifer", "autumn_maple", "light_round", "conifer_tall"]
-    variant_count = 8
     guide_color = "#2f9e44"
     guide_radius = 3.0
     tolerance = 0.5
@@ -32,7 +30,7 @@ class Tree(AssetType):
         Param("shape", str, "round", "Canopy shape", choices=["round", "round", "cone"]),
         Param("angle", float, 0.0, "Rotation around Z (deg), placement only", range=(0, 360),
               from_osm=True, placement=True),
-        Param("scale", float, 1.0, "Uniform scale, placement only (stylized 1.3x exaggeration)", range=(1.1, 1.55),
+        Param("scale", float, 1.0, "Uniform scale, placement only (stylized 1.3x exaggeration)", range=(0.85, 1.2),
               from_osm=True, placement=True),
     ]
 
@@ -42,63 +40,73 @@ class Tree(AssetType):
     def match(self, tags):
         return tags.get("natural") == "tree"
 
-    # variant -> (style, canopy colors bottom/mid/top, size factor)
+    # variant -> (style, canopy colors under/side/top, size factor). EoW look: stacked scalloped leaf layers,
+    # dark underside, light top, short chunky trunk (~170-230 triangles, shared by all instances).
     STYLES = [
-        ("round", ["#2f9a52", "#4fb85a", "#7fd65a"], 1.0),
-        ("round", ["#3a9a5a", "#58bf62", "#8bdc62"], 1.25),
-        ("round", ["#2b8a5e", "#3fa66b", "#6cc77a"], 0.8),
-        ("column", ["#2f9a52", "#4fb85a", "#77d05a"], 1.0),
-        ("cone", ["#1f7a4a", "#2f9a5a", "#4cb86a"], 1.0),
-        ("round", ["#c9822c", "#e0a43c", "#f2cf5a"], 1.0),
-        ("round", ["#44a860", "#70c85a", "#a5dc5c"], 1.1),
-        ("cone", ["#256f48", "#34915a", "#52b46c"], 1.3),
+        ("round", ["#2f7a3a", "#58b552", "#8ddb5e"], 1.0),
+        ("round", ["#2f7a3a", "#5cb04a", "#90de60"], 1.25),
+        ("round", ["#2c7a45", "#4aa85a", "#7bcb5a"], 0.8),
+        ("column", ["#2f7a3a", "#58b552", "#8ddb5e"], 1.0),
+        ("cone", ["#1f5f3a", "#2f8a4a", "#4cb86a"], 1.0),
+        ("round", ["#a86a22", "#e0a43c", "#f4d060"], 1.0),
+        ("round", ["#3c8f48", "#6cc055", "#a5e065"], 1.1),
+        ("cone", ["#1c5535", "#2c7f48", "#48ad64"], 1.3),
+        ("birch", ["#3c8f48", "#7ccb55", "#b4e870"], 1.0),
+        ("wide", ["#2f7a3a", "#58b552", "#8ddb5e"], 1.0),
     ]
-    BARE_BRANCHES = {0, 1, 5, 6}  # these variants show branches under the canopy
+    variant_names = ["round", "round_large", "round_small", "columnar", "conifer", "autumn_maple", "light_round",
+                     "conifer_tall", "birch", "honey_locust"]
+    variant_count = 10
 
     def build(self, params, variant, rng):
         style, cols, k = self.STYLES[variant % len(self.STYLES)]
-        cols = [hex_color(c) for c in cols]
+        under, side, top = (hex_color(c) for c in cols)
         h = params["height"] * k * rng.uniform(0.95, 1.05)
         m = Model()
-        tr = 0.3 + h * 0.012
-        bark, bark_dark = TRUNK, shade(TRUNK, 0.8)
-        m.cyl(bark_dark, 0, 0, tr * 1.5, tr * 1.1, 0, 0.35, n=8, top=False)  # root flare
+        tr = 0.34 + h * 0.016  # chunky trunk
+        bark = hex_color("#7a4b2c") if style != "birch" else hex_color("#e9e4d6")
+        dark = shade(bark, 0.75)
+        for i in range(3):  # root flare wedges
+            a = i * 2.1 + 0.4
+            m.tube(dark, (math.cos(a) * tr * 1.9, math.sin(a) * tr * 1.9, 0.02), (math.cos(a) * tr * 0.5, math.sin(a) * tr * 0.5, 0.5),
+                   tr * 0.5, tr * 0.3, n=4, caps=False)
         if style == "cone":
-            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.6, 0.3, h * 0.55, n=8)
-            tiers = 6
+            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.7, 0, h * 0.25, n=7)
+            tiers = 4
             for i in range(tiers):
                 f = i / (tiers - 1)
-                z0 = h * (0.16 + 0.62 * f)
-                rb = h * 0.34 * (1 - 0.78 * f) + 0.3
-                col = cols[min(2, int(f * 3))]
-                m.cyl(col, 0, 0, rb, rb * 0.55, z0, z0 + h * 0.2, n=10, bottom=True)
-                m.cyl(shade(col, 0.85), 0, 0, rb * 0.55, 0.02, z0 + h * 0.2, z0 + h * 0.2 + h * 0.07, n=10)
+                R = h * 0.36 * (1 - 0.62 * f) + 0.3
+                z0 = h * (0.12 + 0.2 * i)
+                m.layer(shade(side, 1 + 0.08 * f), top if f > 0.5 else shade(top, 0.9), shade(under, 0.9), 0, 0, z0, z0 + h * 0.22,
+                        R, n=8, lobe=0.14, dome=0.0 if i < tiers - 1 else 1.3, taper=0.42 if i < tiers - 1 else 0.28,
+                        rot=i * 0.4, rng=rng, droop=h * 0.05)
         elif style == "column":
-            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.6, 0.3, h * 0.4, n=8)
-            r = h * 0.24
-            for i in range(6):
-                f = i / 5
-                m.blob(cols[min(2, int(f * 3))], (rng.uniform(-0.2, 0.2), rng.uniform(-0.2, 0.2), h * (0.3 + 0.13 * i)),
-                       r * (1.05 - 0.38 * f), n=8, rings=4, rng=rng, jitter=0.1)
-        else:
-            trunk_top = h * 0.55
-            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.7, 0.3, trunk_top, n=8)
-            r = h * 0.3
-            zc = h * 0.64
-            nb = 4 if variant in self.BARE_BRANCHES else 3
-            for i in range(nb):  # branches fanning out under the canopy
-                a = i * 2 * math.pi / nb + rng.uniform(0, 1)
-                ex, ey = math.cos(a) * r * 0.75, math.sin(a) * r * 0.75
-                m.tube(bark, (0, 0, trunk_top * 0.82), (ex, ey, zc - r * 0.2), tr * 0.55, tr * 0.3, n=5)
-                if variant in self.BARE_BRANCHES:
-                    m.tube(bark, (ex * 0.7, ey * 0.7, trunk_top * 0.95), (ex * 1.15, ey * 1.15, zc + r * 0.1), tr * 0.28,
-                           tr * 0.15, n=4)
-            blobs = [(0, 0, zc - r * 0.25, 1.0, 0), (0.55, 0.3, zc + r * 0.1, 0.8, 1), (-0.45, -0.3, zc + r * 0.25, 0.75, 1),
-                     (0.1, -0.6, zc, 0.72, 0), (-0.55, 0.45, zc - r * 0.05, 0.7, 1), (0.0, 0.0, zc + r * 0.7, 0.68, 2),
-                     (0.5, -0.35, zc + r * 0.55, 0.55, 2), (-0.3, 0.1, zc - r * 0.55, 0.6, 0)]
-            for bx, by, bz, bk, ci in blobs:
-                m.blob(cols[ci], (bx * r * 0.9, by * r * 0.9, bz), r * bk, r * bk, r * bk * 0.85, n=9, rings=4,
-                       rng=rng, jitter=0.1, color_top=cols[min(2, ci + 1)])
+            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.7, 0, h * 0.3, n=7)
+            for i in range(4):
+                f = i / 3
+                R = h * 0.21 * (1.0 - 0.42 * f)
+                z0 = h * (0.2 + 0.19 * i)
+                m.layer(side, top, under, rng.uniform(-0.15, 0.15), rng.uniform(-0.15, 0.15), z0, z0 + h * 0.26, R, n=8,
+                        lobe=0.15, dome=0.35, taper=0.7, rot=i * 0.5, rng=rng)
+        elif style == "birch":
+            m.cyl(bark, 0, 0, tr * 0.8, tr * 0.5, 0, h * 0.62, n=6)
+            for i in range(4):  # dark bark marks
+                z = h * (0.1 + 0.13 * i)
+                m.cyl((0.18, 0.17, 0.16), 0, 0, tr * 0.82, tr * 0.8, z, z + 0.12, n=6, top=False)
+            for z0, R, ox, oy in ((0.42, 0.2, 0.05, 0), (0.55, 0.17, -0.12, 0.1), (0.7, 0.14, 0.1, -0.08)):
+                m.layer(side, top, under, ox * h, oy * h, h * z0, h * (z0 + 0.22), h * R, n=8, lobe=0.16, dome=0.3, taper=0.72,
+                        rot=z0 * 7, rng=rng)
+        elif style == "wide":
+            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.8, 0, h * 0.42, n=7)
+            for z0, R, ox, oy in ((0.34, 0.4, 0, 0), (0.44, 0.3, 0.22, 0.12), (0.5, 0.28, -0.2, -0.1), (0.6, 0.22, 0, 0)):
+                m.layer(side, top, under, ox * h, oy * h, h * z0, h * (z0 + 0.14), h * R, n=10, lobe=0.15, dome=0.2, taper=0.82,
+                        rot=z0 * 9, rng=rng)
+        else:  # round: 3 stacked scalloped layers + 2 side lumps, hidden short trunk
+            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.8, 0, h * 0.42, n=7)
+            for z0, R, ox, oy, n in ((0.26, 0.38, 0, 0, 10), (0.4, 0.3, 0.05, 0.02, 10), (0.56, 0.22, -0.03, 0.02, 8),
+                                     (0.3, 0.2, 0.3, 0.12, 8)):
+                m.layer(side, top, under, ox * h, oy * h, h * (z0 + 0.1), h * (z0 + 0.3), h * R, n=n, lobe=0.15, dome=0.25, taper=0.8,
+                        rot=z0 * 8, rng=rng)
         return m.parts()
 
     def generate(self, shapes_by_asset, seed):

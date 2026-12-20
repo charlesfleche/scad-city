@@ -180,7 +180,7 @@ class IndustrialBuilding(BuildingBase):
         floors = ctx.floors
         hf = h / floors
         total = sum(e.L for e in ctx.edges if e.L >= 3)
-        pitch = max(3.7, total * floors / 980.0)
+        pitch = max(5.4, total * floors / 640.0)
         for e in ctx.edges:
             if e.L < 3:
                 continue
@@ -239,9 +239,9 @@ class IndustrialBuilding(BuildingBase):
                 s = pw / 2 + bay * (i + 0.5)
                 # frame quad then 3x2 dark panes on top
                 b.quad(o, t, n, s - ow / 2, s + ow / 2, 0.035, z0, z1, st.frame)
-                pw3 = (ow - 0.16) / 3
+                pw3 = (ow - 0.12) / 2
                 ph2 = (z1 - z0 - 0.12) / 2
-                for ix in range(3):
+                for ix in range(2):
                     for iz in range(2):
                         b.quad(o, t, n, s - ow / 2 + 0.04 + ix * (pw3 + 0.04), s - ow / 2 + 0.04 + ix * (pw3 + 0.04) + pw3,
                                0.05, z0 + 0.04 + iz * (ph2 + 0.04), z0 + 0.04 + iz * (ph2 + 0.04) + ph2, st.glass)

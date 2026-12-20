@@ -313,3 +313,72 @@ class Model:
                     if nrm[0] * dd[0] + nrm[1] * dd[1] + nrm[2] * dd[2] < 0:
                         pts.reverse()
                     r.poly(pts)
+
+
+# ---- EoW-style vegetation helpers (appended to Model) ---------------------------------------
+def _model_layer(self, c_side, c_top, c_under, cx, cy, z0, z1, R, n=10, lobe=0.16, dome=0.12, taper=0.78,
+                 rot=0.0, rng=None, droop=0.0):
+    """One scalloped leaf layer: flat dark underside, lobed (alternating radius) rim, domed light top.
+    `droop` lowers the rim below z0 (pine tiers)."""
+    import math
+
+    ring = []
+    for i in range(n):
+        a = rot + 2 * math.pi * i / n
+        r = R * (1.0 - lobe * (i % 2)) * (rng.uniform(0.94, 1.06) if rng else 1.0)
+        ring.append((cx + r * math.cos(a), cy + r * math.sin(a), r))
+    ctr = (cx, cy, z1 + dome * R)
+    lo = [(x, y, z0 - droop) for x, y, _ in ring]
+    hi = [(cx + (x - cx) * taper, cy + (y - cy) * taper, z1) for x, y, _ in ring]
+    top, side, under = self.raw(c_top), self.raw(c_side), self.raw(c_under)
+    for i in range(n):
+        j = (i + 1) % n
+        top.poly([hi[i], hi[j], ctr])
+        side.poly([lo[i], lo[j], hi[j], hi[i]])
+        under.poly([(cx, cy, z0 - droop * 0.5), lo[j], lo[i]])
+
+
+def _model_blade(self, color, x, y, z, tx, ty, tz, w=0.07):
+    """Grass blade / petal: one flat triangle (2 triangles, double sided) from (x, y, z) to the tip."""
+    import math
+
+    ang = math.atan2(ty - y, tx - x)
+    ca, sa = math.cos(ang + math.pi / 2), math.sin(ang + math.pi / 2)
+    tri = [(x + ca * w, y + sa * w, z), (x - ca * w, y - sa * w, z), (tx, ty, tz)]
+    r = self.raw(color)
+    r.poly(tri)
+    r.poly(tri[::-1])
+
+
+def _model_gem(self, color, c, r):
+    """Tiny pyramid (flower head / berry): 4 triangles, open underneath."""
+    x, y, z = c
+    p = [(x + r, y, z), (x, y + r, z), (x - r, y, z), (x, y - r, z)]
+    t = (x, y, z + r * 1.1)
+    rw = self.raw(color)
+    for i in range(4):
+        rw.poly([p[i], p[(i + 1) % 4], t])
+
+
+def flat_parts(geom, z, color):
+    """Up-facing triangles only (no sides, no bottom) of a (Multi)Polygon at height z: cheap ground decals."""
+    import shapely
+
+    r = Raw()
+    for g in getattr(geom, "geoms", [geom]):
+        if g.geom_type != "Polygon" or g.is_empty or g.area < 1e-3:
+            continue
+        for t in shapely.constrained_delaunay_triangles(g).geoms:
+            c = list(t.exterior.coords)[:3]
+            ar = (c[1][0] - c[0][0]) * (c[2][1] - c[0][1]) - (c[2][0] - c[0][0]) * (c[1][1] - c[0][1])
+            if abs(ar) < 1e-6:
+                continue
+            if ar < 0:
+                c = c[::-1]
+            r.poly([(x, y, z) for x, y in c])
+    return [Part(r, color)] if r.t else []
+
+
+Model.layer = _model_layer
+Model.blade = _model_blade
+Model.gem = _model_gem

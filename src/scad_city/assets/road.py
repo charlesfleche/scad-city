@@ -26,12 +26,12 @@ NO_SIDEWALK = {"service", "motorway", "motorway_link", "trunk_link", "primary_li
                "secondary_link", "tertiary_link"}
 DROP_SERVICE = {"driveway", "drive-through", "emergency_access"}  # parking_aisle -> parking surface
 
-ASPHALT = "#8a8780"
-SIDEWALK = "#eee8d8"
-PATH_SAND = "#e6cb8f"
+ASPHALT = "#6e7078"
+SIDEWALK = "#d6cbb4"
+PATH_SAND = "#e3c48f"
 CYCLE = "#d79a86"
 STRIPE = "#fbf8ee"
-PARKING = "#a8a49a"
+PARKING = "#9a988f"
 CURB = 0.22
 AISLE_TOP = 0.07
 PATH_TOP = 0.08

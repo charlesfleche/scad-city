@@ -362,7 +362,7 @@ def _pt(o, u, v):
 
 
 def iron_flight(b, o, u, v, n, run, rise, z0, width, color, tread=None, rail_sides=(1.0,), rail_h=0.95,
-                baluster_every=1):
+                baluster_every=2):
     """Open wrought-iron straight flight. Local frame: o origin (2D), u = ascent direction,
     v = side direction; the flight spans w in [0, width]. `n` steps of `run` x `rise`;
     first tread top at z0 + rise. Railings on the sides given as 0.0 / 1.0 (fractions of width)."""
@@ -373,20 +373,20 @@ def iron_flight(b, o, u, v, n, run, rise, z0, width, color, tread=None, rail_sid
         b.box(P(i * run, 0, 0), u, v, 0, run + 0.01, 0, width, top - 0.07, top, tread)
     L = n * run
     # stringers: slanted plates under the treads
-    for w in (0.0, width - 0.05):
+    for w in (0.0, width - 0.09):
         b.prism(P(0, w, 0), u, v, [(0, z0 + rise - 0.25), (L, z0 + n * rise - 0.25), (L, z0 + n * rise - 0.06),
-                                   (0, z0 + rise - 0.06)], 0, 0.05, color)
+                                   (0, z0 + rise - 0.06)], 0, 0.09, color)
     for f in rail_sides:
         w = f * (width - 0.04) + 0.02
         for i in range(0, n, baluster_every):
             top = z0 + (i + 1) * rise
             a = (i + 0.5) * run
-            b.box(P(a, w, 0), u, v, -0.02, 0.02, -0.02, 0.02, top, top + rail_h - 0.06, color)
-        b.bar(P(0, w, z0 + rise + rail_h), P(L, w, z0 + n * rise + rail_h), 0.07, color, 0.05)
-        b.bar(P(0, w, z0 + rise + 0.3), P(L, w, z0 + n * rise + 0.3), 0.04, color, 0.03)
+            b.box(P(a, w, 0), u, v, -0.035, 0.035, -0.035, 0.035, top, top + rail_h - 0.06, color)
+        b.bar(P(0, w, z0 + rise + rail_h), P(L, w, z0 + n * rise + rail_h), 0.13, color, 0.1)
+        b.bar(P(0, w, z0 + rise + 0.3), P(L, w, z0 + n * rise + 0.3), 0.08, color, 0.06)
         for a in (0.1, L - 0.1):
             zt = z0 + rise + a / run * rise
-            b.box(P(a, w, 0), u, v, -0.04, 0.04, -0.04, 0.04, zt, zt + rail_h + 0.05, color)
+            b.box(P(a, w, 0), u, v, -0.07, 0.07, -0.07, 0.07, zt, zt + rail_h + 0.05, color)
 
 
 def iron_spiral(b, c, o, u, v, R, n, rise, z0, a_start, a_end, color, rail_h=0.95, tread=None):
@@ -410,18 +410,18 @@ def iron_spiral(b, c, o, u, v, R, n, rise, z0, a_start, a_end, color, rail_h=0.9
         faces = [[4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5], [0, 1, 3, 2]]
         b.solid(pts, faces, tread)
         am = (a0 + a1) / 2
-        for aa in (a0 + (a1 - a0) * 0.25, a0 + (a1 - a0) * 0.75):
+        for aa in (a0 + (a1 - a0) * 0.5,):
             x, y = ca + (R - 0.04) * math.cos(aa), cw + (R - 0.04) * math.sin(aa)
-            b.box(P(x, y, 0), u, v, -0.02, 0.02, -0.02, 0.02, z1, z1 + rail_h - 0.05, color)
+            b.box(P(x, y, 0), u, v, -0.035, 0.035, -0.035, 0.035, z1, z1 + rail_h - 0.05, color)
         # handrail segment
         z_a, z_b = z0 + i * rise + rail_h + rise, z1 + rail_h
         b.bar(P(ca + (R - 0.04) * math.cos(a0), cw + (R - 0.04) * math.sin(a0), z_a),
-              P(ca + (R - 0.04) * math.cos(a1), cw + (R - 0.04) * math.sin(a1), z_b), 0.07, color, 0.05)
+              P(ca + (R - 0.04) * math.cos(a1), cw + (R - 0.04) * math.sin(a1), z_b), 0.13, color, 0.1)
     zt = z0 + n * rise + rail_h
-    b.column(P(ca, cw, 0)[:2], 0.1, 0.1, z0, zt, color, n=6)
+    b.column(P(ca, cw, 0)[:2], 0.17, 0.17, z0, zt, color, n=6)
 
 
-def iron_rail(b, o, t, nrm, s0, s1, r0, r1, z, color, h=0.95, sides=("front", "left", "right"), gap=0.22):
+def iron_rail(b, o, t, nrm, s0, s1, r0, r1, z, color, h=0.95, sides=("front", "left", "right"), gap=0.75):
     """Balcony railing on the rectangle s in [s0,s1], r in [r0,r1] (r = outward), standing at height z."""
     P = _pt(o, t, nrm)
 
@@ -431,9 +431,8 @@ def iron_rail(b, o, t, nrm, s0, s1, r0, r1, z, color, h=0.95, sides=("front", "l
         for i in range(k + 1):
             f = i / k
             x, y = pa[0] + (pb[0] - pa[0]) * f, pa[1] + (pb[1] - pa[1]) * f
-            b.box((x, y), t, nrm, -0.015, 0.015, -0.015, 0.015, z, z + h, color)
-        b.bar((pa[0], pa[1], z + h), (pb[0], pb[1], z + h), 0.06, color, 0.05)
-        b.bar((pa[0], pa[1], z + 0.12), (pb[0], pb[1], z + 0.12), 0.04, color, 0.04)
+            b.box((x, y), t, nrm, -0.03, 0.03, -0.03, 0.03, z, z + h, color)
+        b.bar((pa[0], pa[1], z + h), (pb[0], pb[1], z + h), 0.12, color, 0.1)
 
     pf0, pf1 = P(s0, r1, 0), P(s1, r1, 0)
     if "front" in sides:
@@ -457,7 +456,7 @@ def brick_patches(b, e, st, rng, count, z_lo, z_hi, base, spread=0.07):
         b.quad(o, e.t, e.n, s, min(e.L - 0.05, s + w), 0.012, z, z + hh, c)
 
 
-def brackets(b, e, st, h, depth=0.55, pitch=0.9, color=None, z_drop=0.95, margin=0.4):
+def brackets(b, e, st, h, depth=0.55, pitch=1.5, color=None, z_drop=0.95, margin=0.4):
     """Cornice brackets under the roof line along edge e (wide at the wall, tapering outward)."""
     n = max(0, int((e.L - 2 * margin) / pitch))
     if n < 1:
@@ -574,7 +573,9 @@ class BuildingBase(AssetType):
         st, poly, h = ctx.st, ctx.poly, ctx.h
         for s in extrude_geom(poly.buffer(0.12, join_style=2), 0, 0.7):
             parts.append(Part(s, st.plinth))
-        for s in extrude_geom(poly, 0.7, h):
+        wall = poly.buffer(-0.07, join_style=2).buffer(0.07, join_style=3)
+        wall = wall if (not wall.is_empty and wall.geom_type == "Polygon") else poly
+        for s in extrude_geom(wall, 0.7, h):
             parts.append(Part(s, st.wall))
 
     def facade(self, ctx, parts, b):
@@ -620,6 +621,14 @@ class BuildingBase(AssetType):
         ring = outer.difference(inner) if not inner.is_empty else outer
         for s in extrude_geom(ring, h, h + parapet):
             parts.append(Part(s, st.parapet))
+        cap = outer.buffer(0.05, join_style=2).difference(inner.buffer(0.08, join_style=2)) if not inner.is_empty else None
+        if cap is not None and not cap.is_empty:  # stone/trim coping on the parapet
+            for s in extrude_geom(cap, h + parapet, h + parapet + 0.1):
+                parts.append(Part(s, shade(st.trim, 0.97)))
+        if not inner.is_empty and poly.area > 150:  # coloured edge band just inside the parapet (breaks up big roofs)
+            band = inner.difference(inner.buffer(-1.0, join_style=2))
+            for s in extrude_geom(band, h + 0.12, h + 0.16):
+                parts.append(Part(s, shade(st.parapet, 0.9)))
         if not inner.is_empty:
             for s in extrude_geom(inner, h, h + 0.12):
                 parts.append(Part(s, st.roof))

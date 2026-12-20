@@ -5,7 +5,11 @@ from __future__ import annotations
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
-from ..palette import hex_color
+import math
+
+from shapely.geometry import box as sbox
+
+from ..palette import hex_color, shade
 from ..mesh import extrude_geom
 from .base import AssetType, Param, Part
 
@@ -19,15 +23,66 @@ LEISURE_TAGS = {"park", "garden", "pitch", "playground", "common"}
 SOIL = "#7a5a3c"        # slab sides
 TOPSOIL = "#b89a68"     # thin layer under the landuse colors (visible on the slab edge)
 LANDUSE_COLORS = {
-    "park": "#6cc556", "garden": "#6cc556", "grass": "#7fcf5e", "recreation_ground": "#8bd46a",
-    "playground": "#b9df72", "pitch": "#5fc06a", "forest": "#4fae58", "wood": "#4fae58",
-    "village_green": "#7fd05e", "cemetery": "#8fc97a", "meadow": "#9ad978", "scrub": "#7fc060",
+    "park": "#6fc455", "garden": "#6fc455", "grass": "#78ca5a", "recreation_ground": "#82cf60",
+    "playground": "#b9df72", "pitch": "#5fc06a", "forest": "#4aa851", "wood": "#4aa851",
+    "village_green": "#78ca5a", "cemetery": "#86c872", "meadow": "#94d474", "scrub": "#7fc060",
     "parking": "#a8a49a", "industrial": "#c4b8a2", "railway": "#9c9487", "retail": "#d9c0b4",
-    "commercial": "#d9c9b4", "residential": "#b5d88a", "construction": "#d1b990",
-    "brownfield": "#cdb98f", "default": "#b5d88a",
+    "commercial": "#d9c9b4", "residential": "#69b852", "construction": "#d1b990",
+    "brownfield": "#cdb98f", "default": "#69b852",
 }
+# Grass classes are mottled (lit lime <-> shadow green, value noise per cell) with a darker edge band (EoW).
+GRASS_LIT, GRASS_MID, GRASS_SHADOW = "#7bcb5a", "#5cb04a", "#3c8f48"
+MOTTLED = {"park", "garden", "grass", "recreation_ground", "village_green", "meadow", "forest", "wood", "cemetery",
+           "scrub", "residential"}
+EDGE_BAND = {"park", "garden", "grass", "recreation_ground", "village_green", "meadow", "forest", "wood", "cemetery"}
 PRIORITY = {"residential": 1, "industrial": 1, "commercial": 1, "retail": 1, "railway": 1,
             "construction": 1, "brownfield": 1}  # everything else is drawn above (2-3)
+
+
+def _hash01(ix: int, iy: int, salt: int = 0) -> float:
+    h = (ix * 374761393 + iy * 668265263 + salt * 2147483647) & 0xFFFFFFFF
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+    return ((h ^ (h >> 16)) & 0xFFFF) / 65535.0
+
+
+def vnoise(x: float, y: float, scale: float = 18.0, salt: int = 0) -> float:
+    """Smooth 2D value noise in 0..1 (bilinear on a hashed lattice)."""
+    gx, gy = x / scale, y / scale
+    ix, iy = math.floor(gx), math.floor(gy)
+    fx, fy = gx - ix, gy - iy
+    fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+    v00, v10 = _hash01(ix, iy, salt), _hash01(ix + 1, iy, salt)
+    v01, v11 = _hash01(ix, iy + 1, salt), _hash01(ix + 1, iy + 1, salt)
+    return (v00 * (1 - fx) + v10 * fx) * (1 - fy) + (v01 * (1 - fx) + v11 * fx) * fy
+
+
+def lerp_color(a, b, t):
+    return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
+
+
+def grass_color(x: float, y: float, salt: int = 0):
+    """Mottled lawn color: lit lime (low-frequency patches) <-> mid <-> shadow green, plus per-cell jitter."""
+    n = 0.65 * vnoise(x, y, 26.0, salt) + 0.35 * vnoise(x, y, 7.0, salt + 5)
+    lit, mid, dark = hex_color(GRASS_LIT), hex_color(GRASS_MID), hex_color(GRASS_SHADOW)
+    c = lerp_color(dark, mid, min(1.0, n * 2)) if n < 0.5 else lerp_color(mid, lit, (n - 0.5) * 2)
+    return shade(c, 0.97 + 0.06 * _hash01(int(x // 3), int(y // 3), salt + 9))
+
+
+def mottled_cells(geom, cell: float, color_at, max_cells: int = 14000):
+    """Split `geom` on a grid and yield (piece, (x, y)) so every cell gets its own color."""
+    if geom.is_empty:
+        return
+    x0, y0, x1, y1 = geom.bounds
+    while ((x1 - x0) / cell + 1) * ((y1 - y0) / cell + 1) > max_cells:
+        cell *= 1.3
+    i0, j0 = math.floor(x0 / cell), math.floor(y0 / cell)
+    i1, j1 = math.ceil(x1 / cell), math.ceil(y1 / cell)
+    for i in range(i0, i1):
+        for j in range(j0, j1):
+            piece = geom.intersection(sbox(i * cell, j * cell, (i + 1) * cell, (j + 1) * cell))
+            if piece.is_empty or piece.area < 0.4:
+                continue
+            yield piece, color_at((i + 0.5) * cell, (j + 0.5) * cell)
 
 
 BANK = 0.6  # canal wall thickness (m)
@@ -104,8 +159,20 @@ class Ground(AssetType):
             vis = geom if occupied is None else geom.difference(occupied)
             occupied = geom if occupied is None else occupied.union(geom)
             hexc = LANDUSE_COLORS.get(cls, LANDUSE_COLORS["default"])
-            for s in extrude_geom(vis, 0, 0.02 * prio_of(cls)):
-                parts.append(Part(s, hex_color(hexc)))
+            top = 0.02 * prio_of(cls)
+            if cls in MOTTLED:
+                cell = 8.0 if cls == "residential" else 8.0
+                for piece, col in mottled_cells(vis, cell, lambda x, y: grass_color(x, y)):
+                    for s_ in extrude_geom(piece, 0, top):
+                        parts.append(Part(s_, col))
+                if cls in EDGE_BAND:  # darker rim where the lawn meets paths and walls
+                    ring = vis.difference(vis.buffer(-1.1))
+                    for s_ in extrude_geom(ring, 0, top + 0.012):
+                        parts.append(Part(s_, shade(hex_color(GRASS_SHADOW), 1.08)))
+            else:
+                for piece, col in mottled_cells(vis, 12.0, lambda x, y: shade(hex_color(hexc), 0.96 + 0.08 * vnoise(x, y, 40.0, 3))):
+                    for s_ in extrude_geom(piece, 0, top):
+                        parts.append(Part(s_, col))
         return parts
 
     def sample(self, rng):
