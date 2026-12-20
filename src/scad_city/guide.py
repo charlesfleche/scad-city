@@ -193,8 +193,9 @@ def owner_tile(shape: Shape) -> str:
 
         line = Polygon(ring).exterior if shape.kind == "polygon" else LineString(ring)
         inside = line.intersection(box(x0, y0, x1, y1))
-        p = nearest_points(inside if not inside.is_empty else line, Point(min(max(cx, x0), x1), min(max(cy, y0), y1)))[0]
-        return grid.tile_name_of(p.x, p.y)
+        if not inside.is_empty:  # shapes wholly off the island (tests, other cities) keep their centroid tile
+            p = nearest_points(inside, Point(min(max(cx, x0), x1), min(max(cy, y0), y1)))[0]
+            return grid.tile_name_of(p.x, p.y)
     return grid.tile_name(i, j)
 
 

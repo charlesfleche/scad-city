@@ -614,6 +614,13 @@ def sidewalk_people(typ, by_asset, seed, zone_name, weights, density, mix=None):
     return out
 
 
+def _has_data(ctx, x: float, y: float, radius: float = 80.0) -> bool:
+    """A fixed anchor (Tam-Tams, Bâtiment 7...) only gets its crowd when the imported data reaches it (a road nearby):
+    an area or tile that merely lies around the anchor must not invent people where it has no streets."""
+    p = Point(x, y)
+    return any(line.distance(p) <= radius for _, line, _, _ in ctx.roads)
+
+
 def place_buskers(typ, by_asset, seed):
     ctx = context(by_asset, seed)
     free = free_for(ctx, by_asset)
@@ -622,7 +629,7 @@ def place_buskers(typ, by_asset, seed):
     # Tam-Tams: a drum circle, then dancers inside it
     cx, cy = anchor("tam_tams")
     rng = make_rng(seed, "tamtams")
-    if True:
+    if _has_data(ctx, cx, cy):
         for i in range(18):
             a = 2 * math.pi * i / 18 + rng.uniform(-0.12, 0.12)
             r = rng.uniform(5.5, 9.5)
@@ -639,6 +646,8 @@ def place_buskers(typ, by_asset, seed):
     # belvédères: a violinist and a guitarist
     for name, vs in (("belvedere_kondiaronk", ("violinist", "guitarist")), ("belvedere_camillien_houde", ("violinist",))):
         bx, by = anchor(name)
+        if not _has_data(ctx, bx, by):
+            continue
         rng = make_rng(seed, "belvedere", name)
         for i, v in enumerate(vs):
             x, y = bx + rng.uniform(-9, 9), by + rng.uniform(-9, 9)
@@ -672,6 +681,8 @@ def place_bohemians(typ, by_asset, seed):
     out: list[Shape] = []
     put = Spot(ctx, typ, out, gap=0.9)
     ax, ay = anchor("batiment_7")
+    if not _has_data(ctx, ax, ay, 120):
+        return out
     # open ground within a stone's throw of Bâtiment 7 (the building itself, or the anchor if the footprint is not in this tile)
     near = [p for _, s, p in ctx.buildings if not p.is_empty and p.centroid.distance(Point(ax, ay)) < 70 and p.area > 800]
     base = Point(ax, ay).buffer(25)
@@ -714,6 +725,8 @@ def place_tourists(typ, by_asset, seed):
     put.taken = [(s.rings[0][0][0], s.rings[0][0][1]) for s in out]
     for name, n, radius in (("place_jacques_cartier", 12, 20), ("place_d_armes", 6, 14), ("basilique_notre_dame", 8, 14), ("vieux_port_horloge", 10, 35)):
         ax, ay = anchor(name)
+        if not _has_data(ctx, ax, ay):
+            continue
         rng = make_rng(seed, "tourist-spot", name)
         for i in range(n):
             for _ in range(20):
