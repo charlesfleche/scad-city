@@ -491,7 +491,9 @@ Cemeteries get instanced headstones, crosses, obelisks and mausoleums.
 | ![Downtown Montreal towers: blue and teal curtain walls, stepped crowns, a pyramid roof](docs/images/downtown-towers.png) | ![The Olympic Stadium: ribbed concrete bowl, white fabric roof and the leaning tower, in Olympic Park](docs/images/olympic-stadium.png) |
 | `downtown` area (Ville-Marie, `uvx ninja -f downtown.ninja`): 111 towers from the OSM heights. | `olympic` area: `stadium` + `olympic_tower`, hospital and sports halls as `building_large`. |
 | ![Tower variants](docs/images/sheet-towers.png) | ![Large building variants](docs/images/sheet-large.png) |
-| `building_tower` contact sheet | `building_large`: big box, mall, warehouse, sawtooth factory, hangar, hospital, university |
+| `building_tower` contact sheet | `building_large`: big box, mall, warehouse, sawtooth factory, hangar, hospital, university || ![Notre-Dame-des-Neiges cemetery on Mont-Royal: rows of instanced headstones, crosses, obelisks and a mausoleum](docs/images/cemetery.png) | |
+| `gravestone` scatter on `landuse=cemetery` (`mountain` area): one instanced library, rows along the polygon. | |
+
 
 
 ```sh
