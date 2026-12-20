@@ -34,7 +34,7 @@ class CivicBuilding(BuildingBase):
     layer = "civic"
     height_range = (11.0, 17.0)
     palette = ["#c8c0ae", "#bdb5a2", "#d2cab8"]
-    svg_color = "#8f7fd0"
+    guide_color = "#8f7fd0"
     sample_scale = 1.6
     front_prefers = "short"
     variant_count = len(VARIANTS)

@@ -18,7 +18,7 @@ import os
 import re
 from collections import namedtuple
 
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 
 from ..mesh import extrude_geom
@@ -292,6 +292,16 @@ def pick_front(poly: Polygon, edges: list[Edge], prefer: str = "short") -> Edge:
     return best or longest
 
 
+def street_front_edge(poly: Polygon, edges: list[Edge], params: dict) -> Edge | None:
+    """Edge nearest to `front_pt` (the midpoint of the street-facing edge computed by `plan`)."""
+    fp = params.get("front_pt")
+    if not fp or not edges:
+        return None
+    pt = Point(*fp)
+    best = min(edges, key=lambda e: (LineString([e.a, e.b]).distance(pt), -e.L))
+    return best if LineString([best.a, best.b]).distance(pt) < 1.5 else None
+
+
 def edge_point(e: Edge, s: float):
     return (e.a[0] + e.t[0] * s, e.a[1] + e.t[1] * s)
 
@@ -474,8 +484,8 @@ class BuildingBase(AssetType):
 
     def __init__(self):
         self.params = [Param("height", float, sum(self.height_range) / 2, "Wall height in meters",
-                             range=self.height_range, from_svg=True),
-                       Param("levels", int, 0, "Number of storeys (0 = derive from height)", from_svg=True)]
+                             range=self.height_range, from_osm=True),
+                       Param("levels", int, 0, "Number of storeys (0 = derive from height)", from_osm=True)]
         self.params += self.extra_params()
 
     variant_names: list[str] = []
@@ -489,7 +499,7 @@ class BuildingBase(AssetType):
     def match(self, tags):
         return classify(tags) == self.name
 
-    def svg_params(self, tags):
+    def osm_params(self, tags):
         out = {}
         h = parse_height(tags)
         if h:
@@ -499,8 +509,8 @@ class BuildingBase(AssetType):
             out["levels"] = int(m.group(1))
         return out
 
-    def to_svg(self, el, osm, proj):
-        shapes = super().to_svg(el, osm, proj)
+    def to_guide(self, el, osm, proj):
+        shapes = super().to_guide(el, osm, proj)
         out = []
         for s in shapes:
             poly = Polygon(s.rings[0], s.rings[1:]).simplify(0.3)
@@ -538,7 +548,8 @@ class BuildingBase(AssetType):
 
     def build_detailed(self, poly, h, variant, rng):
         edges = list_edges(poly)
-        front = pick_front(poly, edges, self.front_prefers)
+        front = street_front_edge(poly, edges, getattr(self, "params_now", {})) \
+            or pick_front(poly, edges, self.front_prefers)
         st = self.style(poly, variant, rng)
         ctx = Ctx(poly, h, variant, rng, edges, front, self.pick_floors(h), st)
         parts: list[Part] = []
@@ -612,3 +623,25 @@ class BuildingBase(AssetType):
         if not inner.is_empty:
             for s in extrude_geom(inner, h, h + 0.12):
                 parts.append(Part(s, st.roof))
+            if poly.area > 450:
+                self.roof_bands(ctx, parts, inner)
+
+    def roof_bands(self, ctx, parts, inner):
+        """Alternating tar-paper / gravel strips along the long axis: big roofs are not plain slabs."""
+        info = mrr_info(ctx.poly)
+        if info is None:
+            return
+        (cx, cy), ul, us, L, S, _ = info
+        w = max(2.6, S / 18)
+        n = int(S / w)
+        for k in range(0, n, 2):
+            r0 = -S / 2 + k * w
+            pts = [(cx + ul[0] * s + us[0] * r, cy + ul[1] * s + us[1] * r)
+                   for s, r in ((-L, r0), (L, r0), (L, r0 + w), (-L, r0 + w))]
+            g = inner.intersection(Polygon(pts))
+            if g.is_empty:
+                continue
+            for part in getattr(g, "geoms", [g]):
+                if part.geom_type == "Polygon" and part.area > 2.0:
+                    for sh in extrude_geom(part, ctx.h + 0.12, ctx.h + 0.17):
+                        parts.append(Part(sh, shade(ctx.st.roof, 0.88)))

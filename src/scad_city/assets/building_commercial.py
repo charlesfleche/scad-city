@@ -17,7 +17,7 @@ class CommercialBuilding(BuildingBase):
     layer = "commercial"
     height_range = (6.0, 14.0)
     palette = ["#f2a7a0", "#9fd0e8", "#f5d68a", "#b7e0a8", "#d9b3e6"]
-    svg_color = "#e8b04a"
+    guide_color = "#e8b04a"
     sample_scale = 1.4
     front_prefers = "long"
     variant_count = 4
@@ -26,18 +26,18 @@ class CommercialBuilding(BuildingBase):
 
     def extra_params(self):
         return [Param("style", str, "auto", "auto = by variant / OSM tags (climbing gym), or force a look",
-                      choices=["auto", "storefront", "metal_clad_gym"], from_svg=True)]
+                      choices=["auto", "storefront", "metal_clad_gym"], from_osm=True)]
 
-    def svg_params(self, tags):
-        out = super().svg_params(tags)
+    def osm_params(self, tags):
+        out = super().osm_params(tags)
         text = " ".join([tags.get("name", ""), tags.get("sport", ""), tags.get("leisure", "")]).lower()
         if "climbing" in text or "allez up" in text:
             out["style"] = "metal_clad_gym"
         return out
 
-    def randomize(self, svg_params, rng):
-        out = super().randomize(svg_params, rng)
-        if "style" not in svg_params:
+    def randomize(self, osm_params, rng):
+        out = super().randomize(osm_params, rng)
+        if "style" not in osm_params:
             out["style"] = "auto"
         return out
 

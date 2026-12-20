@@ -8,7 +8,8 @@ from pathlib import Path
 
 from shapely.affinity import translate
 from shapely.geometry import LineString, Point, Polygon
-from shapely.ops import unary_union
+from shapely.geometry.polygon import orient
+from shapely.ops import nearest_points, unary_union
 
 from . import guide, registry
 from .assets.base import Shape
@@ -57,6 +58,52 @@ def clip_aggregate(shapes: list[Shape], cull) -> list[Shape]:
 def _rel(f: str) -> str:
     p = Path(f).resolve()
     return str(p.relative_to(Path.cwd())) if p.is_relative_to(Path.cwd()) else str(p)
+
+
+STREETS = {"residential", "tertiary", "secondary", "primary", "unclassified", "living_street"}
+
+
+def street_union(roads: list[Shape]):
+    """Centerlines of the roads buildings face (not service roads / footways)."""
+    lines = [LineString(r.rings[0]) for r in roads
+             if r.kind == "polyline" and r.params.get("highway") in STREETS and len(r.rings[0]) > 1]
+    return unary_union(lines) if lines else None
+
+
+def street_front(poly: Polygon, streets, max_dist: float = 45.0) -> dict:
+    """Footprint edge facing the nearest street: {front_edge, front_dist, front_pt}. `front_edge` is the
+    index of the edge in the exterior ring as written to params (0 = first vertex); `front_pt` its
+    midpoint (what buildings use: they re-orient/simplify the ring). Empty when no street is near."""
+    if streets is None:
+        return {}
+    ring = list(orient(poly, 1.0).exterior.coords)[:-1]
+    orig = list(poly.exterior.coords)[:-1]
+    best, best_score = None, 1e18
+    for i in range(len(ring)):
+        a, b = ring[i], ring[(i + 1) % len(ring)]
+        L = math.dist(a, b)
+        if L < 4.0:
+            continue
+        m = Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        n = ((b[1] - a[1]) / L, -(b[0] - a[0]) / L)  # outward for a CCW ring
+        d = streets.distance(m)
+        if d > max_dist:
+            continue
+        p = nearest_points(streets, m)[0]
+        vx, vy = p.x - m.x, p.y - m.y
+        if d > 0.5 and (vx * n[0] + vy * n[1]) < 0.35 * d:
+            continue  # the street is not on the outer side of this edge
+        score = d - 0.12 * min(L, 20.0)
+        if score < best_score:
+            best, best_score = (a, b, d), score
+    if best is None:
+        return {}
+    a, b, d = best
+    mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+    # index in the ring as written (the original orientation)
+    idx = min(range(len(orig)), key=lambda i: Point(*mid).distance(
+        LineString([orig[i], orig[(i + 1) % len(orig)]])))
+    return {"front_edge": idx, "front_dist": _r(d), "front_pt": [_r(mid[0]), _r(mid[1])]}
 
 
 def _variant_index(forced, names: list[str], default: int) -> int:
@@ -121,6 +168,7 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                                   > 0.6 * LineString(r.rings[0]).length)]
     water = [{"rings": _rings(s.rings)} for s in culled.get("water", [])]
 
+    streets = street_union(by_type.get("road", []))  # active roads, also just outside the boundary
     edges: list[str] = []
     layer_items: dict[str, list[dict]] = {l: [] for l in registry.layers()}
     phonies: dict[str, list[str]] = {}
@@ -200,6 +248,11 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                 vi = _variant_index(forced, vnames, rng.randrange(t.variant_count))
                 params["footprint"] = _rings([list(rel_poly.exterior.coords)[:-1]]
                                              + [list(r.coords)[:-1] for r in rel_poly.interiors])
+                if name.startswith("building"):
+                    fr = street_front(poly, streets)
+                    if fr:
+                        fr["front_pt"] = [_r(fr["front_pt"][0] - c.x), _r(fr["front_pt"][1] - c.y)]
+                        params.update(fr)
                 spec = {"type": name, "key": key, "kind": t.kind, "seed": seed,
                         "variants": t.variant_count, "params": params, "origin": [_r(c.x), _r(c.y)]}
                 sp = build / "params" / name / f"{key}.json"

@@ -32,7 +32,7 @@ class IndustrialBuilding(BuildingBase):
     layer = "industrial"
     height_range = (8.0, 18.0)
     palette = ["#a85d45", "#8f9aa6", "#b9a68c", "#7d8a97"]
-    svg_color = "#8f9aa6"
+    guide_color = "#8f9aa6"
     sample_scale = 2.5
     front_prefers = "long"
     variant_count = 4
@@ -40,11 +40,11 @@ class IndustrialBuilding(BuildingBase):
 
     def extra_params(self):
         return [Param("style", str, "auto", "heritage_brick | modern_shed | sawtooth_works (auto: by levels / variant)",
-                      choices=STYLES, from_svg=True)]
+                      choices=STYLES, from_osm=True)]
 
-    def randomize(self, svg_params, rng):
-        out = super().randomize(svg_params, rng)
-        if "style" not in svg_params:
+    def randomize(self, osm_params, rng):
+        out = super().randomize(osm_params, rng)
+        if "style" not in osm_params:
             out["style"] = "auto"
         return out
 
@@ -84,7 +84,7 @@ class IndustrialBuilding(BuildingBase):
         frame = {"heritage_brick": c("#d9d4c0"), "sawtooth_works": c("#e9dfc6"), "modern_shed": c("#707a84")}[sty]
         return Style(wall=wall, trim=stone, cornice=stone, frame=frame,
                      parapet=shade(wall, 0.9), plinth=shade(wall, 0.6) if sty != "heritage_brick" else c("#9b9588"),
-                     roof=c(["#5d5a58", "#625e5b", "#585a5e"][(base + variant) % 3]) if sty == "heritage_brick" else c(palette.ROOFS_BIG[(base + variant * 3) % 6]),
+                     roof=c(["#bdb6a6", "#c4bdac", "#b5b0a4"][(base + variant) % 3]) if sty == "heritage_brick" else c(palette.ROOFS_BIG[(base + variant * 3) % 6]),
                      glass=c("#26364a") if sty == "heritage_brick" else c(palette.GLASS[variant % 3]),
                      glass_alt=c(palette.GLASS_WARM) if sty != "heritage_brick" else None, door=c("#4a4a52"),
                      sty=sty)
@@ -332,6 +332,8 @@ class IndustrialBuilding(BuildingBase):
             self.sawtooth(ctx, b, info)
         elif sty == "heritage_brick":
             self.penthouses(ctx, parts, b)
+            if poly.area > 1100:
+                self.factory_roof(ctx, parts, b)
         else:
             self.roof_boxes(ctx, parts, b)
             self.roof_units(ctx, b, pitch=13.0, max_n=40)
@@ -391,6 +393,76 @@ class IndustrialBuilding(BuildingBase):
                 y += step
             x += step
         self.roof_units(ctx, b, pitch=22.0, max_n=20)
+
+    def factory_roof(self, ctx, parts, b):
+        """Big heritage factory: roofed courtyards (lid + long skylight strips), water tower, vents."""
+        poly, h, st, rng = ctx.poly, ctx.h, ctx.st, ctx.rng
+        glass, frame = hex_color("#9ec6dc"), hex_color("#6b7078")
+        hull = poly.convex_hull
+        lids = hull.difference(poly).buffer(-0.6)
+        zl = h * 0.62  # courtyards are roofed at the 5th floor: the wings rise above the lid
+        for g in getattr(lids, "geoms", [lids]):
+            if g.is_empty or g.geom_type != "Polygon" or g.area < 120:
+                continue
+            for s in extrude_geom(g, zl - 0.3, zl):
+                parts.append(Part(s, shade(st.roof, 0.95)))
+            info = mrr_info(g)
+            if info is None:
+                continue
+            (cx, cy), ul, us, L, S, _ = info
+            nstrip = max(1, int(S / 7.0))
+            for i in range(nstrip):
+                r = (i + 0.5) * S / nstrip - S / 2
+                sw, sl = min(2.0, S / nstrip * 0.3), L / 2 - 2.0
+                if sl < 3:
+                    continue
+                o = (cx + us[0] * r, cy + us[1] * r)
+                b.box(o, ul, us, -sl - 0.2, sl + 0.2, -sw - 0.2, sw + 0.2, zl, zl + 0.25, frame)
+                b.prism(o, us, ul, [(-sw, zl + 0.25), (0, zl + 1.15), (sw, zl + 0.25)], -sl, sl, glass)
+        # glazed ridge skylights on the main roof too, long strips along the wings
+        info = mrr_info(poly)
+        inner = poly.buffer(-4.0)
+        if info is not None and not inner.is_empty:
+            (cx, cy), ul, us, L, S, _ = info
+            for r in (-S * 0.18, S * 0.18):
+                line = Polygon([(cx + ul[0] * s + us[0] * (r + d), cy + ul[1] * s + us[1] * (r + d))
+                                for s, d in ((-L, -1), (L, -1), (L, 1), (-L, 1))]).intersection(inner)
+                for g in getattr(line, "geoms", [line]):
+                    if g.geom_type == "Polygon" and g.area > 40:
+                        gi = mrr_info(g)
+                        if gi is None or gi[3] < 10:
+                            continue
+                        (gx, gy), gu, gs, GL, GS, _ = gi
+                        b.box((gx, gy), gu, gs, -GL / 2 + 1, GL / 2 - 1, -0.9, 0.9, h + 0.1, h + 0.4, frame)
+                        b.prism((gx, gy), gs, gu, [(-0.8, h + 0.4), (0, h + 1.2), (0.8, h + 0.4)],
+                                -GL / 2 + 1.2, GL / 2 - 1.2, glass)
+        # water tower on legs (typical Montreal factory roof)
+        wt = poly.buffer(-6.0)
+        if not wt.is_empty:
+            p = wt.representative_point()
+            x, y = p.x, p.y
+            leg = hex_color("#4b4540")
+            wood = hex_color("#8a6240")
+            for dx in (-1.6, 1.6):
+                for dy in (-1.6, 1.6):
+                    b.box((x + dx, y + dy), (1, 0), (0, 1), -0.14, 0.14, -0.14, 0.14, h + 0.1, h + 3.6, leg)
+            for z in (h + 1.4, h + 2.6):  # cross bracing rings
+                b.box((x, y), (1, 0), (0, 1), -1.75, 1.75, -1.75, -1.6, z, z + 0.1, leg)
+                b.box((x, y), (1, 0), (0, 1), -1.75, 1.75, 1.6, 1.75, z, z + 0.1, leg)
+                b.box((x, y), (1, 0), (0, 1), -1.75, -1.6, -1.75, 1.75, z, z + 0.1, leg)
+                b.box((x, y), (1, 0), (0, 1), 1.6, 1.75, -1.75, 1.75, z, z + 0.1, leg)
+            b.column((x, y), 2.1, 2.1, h + 3.6, h + 7.0, wood, n=16, bottom=True)
+            for z in (h + 4.2, h + 5.3, h + 6.4):  # iron hoops
+                b.column((x, y), 2.18, 2.18, z, z + 0.12, leg, n=16)
+            b.column((x, y), 2.3, 0.1, h + 7.0, h + 8.6, hex_color("#5a4a3c"), n=16)
+        # vent stacks along the roof edge
+        rim = poly.buffer(-2.0)
+        if not rim.is_empty:
+            ring = rim.exterior
+            for i in range(6):
+                q = ring.interpolate((i + 0.5) / 6 * ring.length)
+                b.column((q.x, q.y), 0.35, 0.35, h + 0.1, h + 1.6, hex_color("#7c7f85"), n=8)
+                b.column((q.x, q.y), 0.6, 0.0, h + 1.6, h + 2.0, hex_color("#5c5f66"), n=8)
 
     def sawtooth(self, ctx, b, info):
         st, h = ctx.st, ctx.h

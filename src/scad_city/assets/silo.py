@@ -22,7 +22,7 @@ class Silo(BuildingBase):
     layer = "industrial"
     height_range = (34.0, 42.0)
     palette = [palette.CONCRETE_LIGHT]
-    svg_color = "#b5b2aa"
+    guide_color = "#b5b2aa"
     min_area = 6.0
     sample_scale = 0.35
     variant_count = len(VARIANTS)

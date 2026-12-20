@@ -33,7 +33,7 @@ class ResidentialBuilding(BuildingBase):
     layer = "residential"
     height_range = (7.0, 11.5)
     palette = palette.BRICK + palette.CREAM[:2]
-    svg_color = "#d98a6a"
+    guide_color = "#d98a6a"
     sample_scale = 1.0
     variant_count = len(VARIANTS)
     variant_names = [v["name"] for v in VARIANTS]
