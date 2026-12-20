@@ -13,7 +13,7 @@ import re
 
 from .geo import Projection
 
-# Mont-Royal summit: the island-wide origin.
+# The island-wide origin, on Mont-Royal about 440 m south-south-east of the summit (kept: tile names depend on it).
 ORIGIN_LAT = 45.5048
 ORIGIN_LON = -73.5874
 SIZE = 1000.0  # tile edge, meters
