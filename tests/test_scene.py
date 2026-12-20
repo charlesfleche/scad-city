@@ -1,9 +1,10 @@
 """Sheets, the OSM guide layer, selection, plan and the final scene, end to end on tiny data."""
 
 import json
+import math
 
 import pytest
-from pxr import Usd, UsdGeom
+from pxr import Sdf, Usd, UsdGeom
 
 from scad_city import guide, registry, usdio
 from scad_city.geo import Projection
@@ -324,3 +325,36 @@ def test_plan_has_selection_render_edge(planned):
     ninja = (root / "build/unit/scene.ninja").read_text()
     assert "build build/unit/renders/selection.png: render_guides" in ninja
     assert "--guides" in ninja
+
+
+def test_hand_added_prims_survive_polygon_and_pole_takes_its_spans(area, cli):
+    from scad_city import select as sel_mod
+
+    stage = Usd.Stage.Open(str(area / "scenes/unit/osm.usda"))
+    poles = [p for p in stage.GetPrimAtPath("/World/utilities").GetChildren() if p.GetAttribute("city:asset").Get() == "utility_pole"]
+    spans = [p for p in stage.GetPrimAtPath("/World/utilities").GetChildren() if p.GetAttribute("city:asset").Get() == "power_line"]
+    assert len(poles) >= 3 and len(spans) >= 2
+    first = spans[0].GetAttribute("city:pole_a").Get()
+    # a hand-added silo far outside the polygon (x = 300 m) stays active
+    cli("select", "--area", "unit", "--keep-polygon", POLY)
+    layer = Sdf.Layer.FindOrOpen(str(area / "scenes/unit/scene.usda"))
+    from scad_city.assets.base import Shape
+
+    ring = [(300 + 4 * math.cos(i * math.pi / 6), 4 * math.sin(i * math.pi / 6)) for i in range(12)]
+    guide.write_shape(layer, Shape("polygon", [ring], {"height": 38.0}, "", "silo"), "/World/industrial", "my_silo", 0.16, "#b5b2aa", 1.0)
+    layer.Save()
+    cli("select", "--area", "unit", "--keep-polygon", POLY)
+    stage = Usd.Stage.Open(str(area / "scenes/unit/scene.usda"))
+    assert stage.GetPrimAtPath("/World/industrial/my_silo").IsActive()
+    # deactivating a pole deactivates the spans attached to it
+    cli("select", "--area", "unit", "--deactivate", first)
+    stage = Usd.Stage.Open(str(area / "scenes/unit/scene.usda"))
+    live = [p for p in stage.GetPrimAtPath("/World/utilities").GetChildren()
+            if p.GetAttribute("city:asset").Get() == "power_line"]
+    assert all(first not in (p.GetAttribute("city:pole_a").Get(), p.GetAttribute("city:pole_b").Get()) for p in live)
+    # the review stage shows deactivated prims again (faded) with a top camera
+    out = area / "view.usda"
+    sel_mod.write_view(out, area / "scenes/unit/scene.usda")
+    v = Usd.Stage.Open(str(out))
+    assert v.GetPrimAtPath("/World/utilities/" + first).IsActive()
+    assert v.GetPrimAtPath("/World/cameras/top")
