@@ -529,6 +529,8 @@ not included.
 - Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the
   [ODbL](https://opendatacommons.org/licenses/odbl/). Anything derived from the data (the `osm.usd*` layers and the
   scenes built from them) carries the same attribution.
+- Elevation: [MRDEM-30](https://canelevation-dem.s3.ca-central-1.amazonaws.com/mrdem-30/mrdem-30-dtm.tif) bare-earth DTM,
+  © Natural Resources Canada, under the [Open Government Licence – Canada](https://open.canada.ca/en/open-government-licence-canada).
 - Built with [OpenUSD](https://openusd.org) (`pxr`, `usdrecord`, `usdview`), [build123d](https://github.com/gumyr/build123d),
   [shapely](https://shapely.readthedocs.io), [uv](https://docs.astral.sh/uv/) and [ninja](https://ninja-build.org).
 - The visual style is *inspired by* the diorama look of *The Legend of Zelda: Echoes of Wisdom*. No game assets, models,

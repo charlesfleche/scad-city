@@ -196,3 +196,26 @@ the USD root. If no usdrecord is found it prints a warning and exits 0 without o
 Scene cameras are computed at plan time from the data (`cameras.py`): `iso` (3/4 view, long lens, like a diorama, long
 axis of the boundary along the image width), `top`, `canal`, `landmark`, `block`, `close`, `close_street`. See
 `docs/REFERENCE.md#cameras`. `sun-strip` and `sun-preview` render the animated sun: a labeled 8-frame strip and a GIF.
+
+## Terrain
+
+`scad-city dem` downloads the island window of the NRCan **MRDEM-30 DTM** (bare earth, 30 m, Cloud-Optimized GeoTIFF,
+`https://canelevation-dem.s3.ca-central-1.amazonaws.com/mrdem-30/mrdem-30-dtm.tif`, EPSG:3979) by HTTP range reads, and
+resamples it bilinearly onto the island grid (`grid.projection()`) at 10 m: `build/dem/island.npy` (float32, row 0 = south)
+and `island.json` (origin, step, source). Cached like `build/osm/`; `--force` downloads again. Not Copernicus/SRTM: those
+are surface models with towers and trees.
+
+`terrain.py`:
+- Heights are meters above a fixed datum, `DATUM = 6 m` above sea level (the St. Lawrence at Montreal), so the river is
+  near z = 0 and the Mont-Royal peak is about 226 (232 m above sea level). The DTM carries river bathymetry (the Rivière
+  des Prairies goes to about -70): flatten water to a constant level before use.
+- `Terrain.load(path)`, `height(x, y)` (vectorized bilinear, island meters, clamped outside the grid).
+- `tile_heightfield(i, j, step, skirt=0)` returns tile-local quads `(points, faceVertexCounts, faceVertexIndices)`.
+  Vertices sit on `SIZE / round(SIZE / step)` spacing, so tile edges always hold vertices and two neighbours of the same
+  step have identical edge vertices (no cracks). Use 10 m for render, 25–50 m for proxy; a skirt hides cracks between
+  tiles of different steps.
+- `flattened(polygons, level)` returns a copy with the cells under the polygons (water) set to a level.
+- `footprint_range(polygon)` returns (min, max) height along an outline: a building's plinth goes down to the min.
+
+`examples/render_terrain.py` writes `build/terrain/terrain.usda` (5x5 tiles around the summit, 3x3 around Pointe-Saint-Charles,
+colored by height) for `scad-city render`.
