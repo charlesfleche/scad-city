@@ -81,6 +81,29 @@ Types found with `scad-city analyze`; every one has named variants (`scad-city a
 Not modelled: `highway=crossing` nodes (the road aggregate draws zebras from `footway=crossing` lines),
 `man_made=surveillance`, `railway=switch`, entrances, kerbs, routes, restrictions, boundaries.
 
+## Towers, large buildings, stadium, cemeteries
+
+Four building types take the elements the generic ones would flatten (they come before `building_civic` in the
+registry, so they claim them first; `scad-city analyze` shows the split). Footprint types: one asset per OSM shape,
+named variants share the footprint.
+
+| type (layer) | selector | variants | notes |
+|---|---|---|---|
+| `building_tower` (`towers`) | `building=*` with `height` >= 30 m or `building:levels` >= 10 (not churches, silos, stadium) | `office_blue_curtain_wall`, `office_teal_setback_crown`, `office_bronze_spire`, `office_pyramid_crown`, `office_precast_grid`, `office_art_deco_stepped`, `residential_balcony_bands`, `residential_midrise_slab`, `hotel_ribbon_windows` | params `height`, `levels`, `use` (office, residential, hotel, institution: from the OSM class; the default variant follows it), `parts` |
+| `building_large` (`large`) | retail / mall / warehouse / industrial / hangar / `building=yes` footprints >= 8 000 m2 (12 000 for `yes`); hospital, university, college >= 2 500 m2. Smaller ones are handed back to the usual type by `to_guide` | `big_box_retail`, `shopping_mall_skylights`, `distribution_warehouse_docks`, `factory_sawtooth_roof`, `hangar_barrel_roof`, `hospital_brick_wings`, `university_stone_hall` | param `kind`; rooftop units, dock doors, sign bands: a few quads per wall, bounded grid of roof units, so huge footprints stay at 1-4k triangles |
+| `stadium` (`large`) | `building=stadium` (Stade olympique by name or OSM way 108505523) | `olympic_bowl`, `open_bowl`, `arena_dome` | param `style` |
+| `olympic_tower` (`large`) | the building named *Tour de Montréal* | `leaning_concrete_mast` | inclined 165 m mast + cable fan; `lean` (deg) points at the stadium, set while the OSM layer is built |
+| `gravestone` (`cemetery`) | generated on every `landuse=cemetery` polygon | `rounded_headstone`, `cross_stone`, `obelisk`, `flat_slab`, `granite_stele`, `mausoleum` | instanced library: rows along the long axis of the polygon, off roads and buildings, at most 20 000 per cemetery |
+
+`building:part` outlines are used when they describe the tower: `to_guide` stores the (up to 10) parts inside the
+outline in the `city:parts` string param (`[min_height, height, ring]`, relative to the footprint centroid) and
+`build` stacks them as volumes (Place Victoria's podium + tower, BMO's stepped pyramid) when they cover half of the
+outline and the tallest reaches 80 % of its height; otherwise the outline is extruded. A type may also pick its default variant from OSM
+tags: override `AssetType.default_variant(osm_params, rng)` (`plan` calls it unless `city:variant` forces one).
+Contact sheets: `scad-city sheet building_tower|building_large|stadium|gravestone`. Test areas: `downtown.ninja`
+(Ville-Marie, 172 towers), `olympic.ninja` (Olympic Park), `mountain.ninja` (Mont-Royal and Notre-Dame-des-Neiges cemeteries); each
+imports a few tiles of `build/osm/montreal/` through a folder of symlinks (`build/osm/<area>/t_*.json`) and is cropped with `select --keep-polygon`.
+
 ## Life: cars, trucks, people, squirrels, cats, boats, ducks (not in OpenStreetMap)
 
 `import` also invents these, deterministically (seeded), as ordinary prims of `osm.usda` (`gen_car_*`, ...), so you can

@@ -479,6 +479,21 @@ vertex follows the terrain. Bridges are straight decks between their two banks. 
 
 ![Mont-Royal seen from downtown: the mountain park rising behind the grid of streets and buildings](docs/images/royal-mountain.png)
 
+### Towers, big boxes and the stadium
+
+Skyscrapers (glass curtain walls with spandrel bands, setback / pyramid / spire crowns, balcony bands, mapped
+`building:part` podiums), malls, warehouses, hangars, hospitals and universities, and the Olympic Stadium with its leaning
+tower have their own generators (`building_tower`, `building_large`, `stadium`, [reference](docs/REFERENCE.md#towers-large-buildings-stadium-cemeteries)).
+Cemeteries get instanced headstones, crosses, obelisks and mausoleums.
+
+| | |
+|---|---|
+| ![Downtown Montreal towers: blue and teal curtain walls, stepped crowns, a pyramid roof](docs/images/downtown-towers.png) | ![The Olympic Stadium: ribbed concrete bowl, white fabric roof and the leaning tower, in Olympic Park](docs/images/olympic-stadium.png) |
+| `downtown` area (Ville-Marie, `uvx ninja -f downtown.ninja`): 111 towers from the OSM heights. | `olympic` area: `stadium` + `olympic_tower`, hospital and sports halls as `building_large`. |
+| ![Tower variants](docs/images/sheet-towers.png) | ![Large building variants](docs/images/sheet-large.png) |
+| `building_tower` contact sheet | `building_large`: big box, mall, warehouse, sawtooth factory, hangar, hospital, university |
+
+
 ```sh
 uv run scad-city dem                            # the terrain, once (also run by ninja)
 uvx ninja -f royal.ninja                        # -> build/royal/ (scenes/royal/ was imported from an Overpass download)

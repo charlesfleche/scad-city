@@ -491,7 +491,7 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                     sp_ = dict(s.params)
                     forced = sp_.pop("variant", None)
                     params = t.randomize(sp_, rng)
-                    vi = _variant_index(forced, vnames, rng.randrange(t.variant_count))
+                    vi = _variant_index(forced, vnames, t.default_variant(sp_, rng))
                     params["footprint"] = _rings([list(rel_poly.exterior.coords)[:-1]]
                                                  + [list(r.coords)[:-1] for r in rel_poly.interiors])
                     if name.startswith("building"):

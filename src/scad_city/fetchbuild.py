@@ -50,7 +50,7 @@ def collect_shapes(osm: OsmData, proj: Projection, seed: int) -> dict[str, list]
                 shapes = t.to_guide(el, osm, proj)
                 for s in shapes:
                     s.tags = dict(tags)
-                by_asset[t.name].extend(shapes)
+                    by_asset.get(s.asset, by_asset[t.name]).append(s)  # a type may hand a small element back to another type
                 break
     for t in types.values():
         by_asset[t.name].extend(t.generate(by_asset, seed))

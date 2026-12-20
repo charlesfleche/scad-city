@@ -158,6 +158,10 @@ class AssetType:
                 out[p.name] = p.random(rng)
         return out
 
+    def default_variant(self, osm_params: dict, rng: random.Random) -> int:
+        """Variant index drawn by `plan` when no `city:variant` forces one (override to follow OSM tags)."""
+        return rng.randrange(self.variant_count)
+
     def build(self, params: dict, variant: int, rng: random.Random) -> list[Part]:
         """Footprint/instanced types: geometry centred on the origin (z up)."""
         raise NotImplementedError

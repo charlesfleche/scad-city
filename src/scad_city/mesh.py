@@ -98,6 +98,7 @@ def apply_ao(points, normals, colors, ao_min: float = AO_MIN, height: float = AO
 def extrude_polygon(poly, z0: float, z1: float):
     """Extrude a shapely Polygon (holes supported) from z0 to z1. Returns None if empty."""
     from build123d import Face, Solid, Vector, Wire
+    from shapely.geometry import Polygon
     from shapely.geometry.polygon import orient
 
     if poly.is_empty or poly.area < 1e-4 or z1 <= z0:
@@ -107,7 +108,8 @@ def extrude_polygon(poly, z0: float, z1: float):
     def wire(coords):
         return Wire.make_polygon([Vector(x, y, z0) for x, y in list(coords)[:-1]], close=True)
 
-    face = Face(wire(poly.exterior.coords), [wire(r.coords) for r in poly.interiors])
+    holes = [r for r in poly.interiors if len(r.coords) > 3 and abs(Polygon(r).area) > 1e-3]  # sliver holes make BRep fail
+    face = Face(wire(poly.exterior.coords), [wire(r.coords) for r in holes])
     return Solid.extrude(face, Vector(0, 0, z1 - z0))
 
 

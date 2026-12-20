@@ -110,6 +110,11 @@ it you still get the `.usda` to open in usdview. Building a type module also wor
 script: `python -m scad_city.assets.tree --param height=9 --seed 3 -o out.usda` (add the
 `if __name__ == "__main__": script_main(MyType())` footer).
 
+Two hooks for types that depend on OSM context: `default_variant(osm_params, rng)` picks the variant `plan` uses when no
+`city:variant` forces one (default: random; `building_tower` follows the occupancy), and a footprint type whose `match()`
+cannot see the area (tags only) may decide in `to_guide` and hand a small element back to another type by returning shapes
+whose `asset` is that type's name (`building_large` does this below 8 000 m2).
+
 ## Registering
 
 **Built-in** (lives in this repository): put the class in `src/scad_city/assets/my_type.py` and

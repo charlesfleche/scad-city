@@ -1,0 +1,3 @@
+# `uvx ninja -f downtown.ninja` builds the Ville-Marie towers test area (x 1..3 km, y -1..1 km) into build/downtown/.
+area = downtown
+include area.ninja
