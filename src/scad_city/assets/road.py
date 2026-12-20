@@ -11,6 +11,7 @@ from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
 from ..mesh import extrude_geom
+from ..trim import extrude_geom_nb
 from ..palette import hex_color
 from .base import AssetType, Param, Part
 from .ground import rings_to_polygon
@@ -114,7 +115,7 @@ class Road(AssetType):
                 deck = geom.intersection(wat)
                 geom = geom.difference(wat)
                 parts.extend(Part(s, hex_color(color)) for s in extrude_geom(deck, DECK_BOTTOM, z1))
-            parts.extend(Part(s, hex_color(color)) for s in extrude_geom(geom, z0, z1))
+            parts.extend(Part(s, hex_color(color)) for s in extrude_geom_nb(geom, z0, z1))
 
         # Height stack (see ground.py): aisles 0.07 < paths/cycleways 0.08 < asphalt 0.10 < stripes 0.12 < sidewalks 0.22.
         # Overlaps are clipped in 2D so no two surfaces share a height inside the same area.

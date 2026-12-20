@@ -61,8 +61,21 @@ PARKED = [("sedan_white", 9), ("sedan_black", 9), ("sedan_grey", 8), ("sedan_blu
 
 
 def _wheel(m, x, y, r, side):
-    m.tube(TIRE, (x - 0.12, y, r), (x + 0.12, y, r), r, n=8)
-    m.tube(HUB, (x + side * 0.12, y, r), (x + side * 0.14, y, r), r * 0.55, n=6)
+    """Wheel on axis X: 8-gon tire (no inner cap, hidden by the body) + outer cap + hex hub disc."""
+    n = 8
+    xi, xo = x - side * 0.12, x + side * 0.12  # inner / outer face
+    ring = [(y + r * math.cos(2 * math.pi * i / n), r + r * math.sin(2 * math.pi * i / n)) for i in range(n)]
+    t = m.raw(TIRE)
+    for i in range(n):
+        (y0, z0), (y1, z1) = ring[i], ring[(i + 1) % n]
+        quad = [(xi, y0, z0), (xi, y1, z1), (xo, y1, z1), (xo, y0, z0)]
+        t.poly(quad if side > 0 else quad[::-1])
+
+    def disc(color, xx, rad, k):
+        pts = [(xx, y + rad * math.cos(2 * math.pi * i / k), r + rad * math.sin(2 * math.pi * i / k)) for i in range(k)]
+        m.raw(color).poly(pts if side > 0 else pts[::-1])
+    disc(TIRE, xo, r, n)
+    disc(HUB, xo + side * 0.02, r * 0.55, 4)
 
 
 def build_car(name: str) -> list:

@@ -22,7 +22,7 @@ from .ground import rings_to_polygon
 from .props import Prop, c, line_bearing, node_way_dirs, placement
 from .street_util import lateral_angle
 from .utilities import _wire
-from ..mesh import extrude_geom
+from ..trim import extrude_geom_nb as extrude_geom
 
 TOWER_STEEL = "#aab4bc"
 WIRE = "#2b2d33"

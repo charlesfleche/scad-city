@@ -8,7 +8,7 @@ from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
 from ..palette import hex_color
-from ..mesh import extrude_geom
+from ..trim import extrude_geom_nb as extrude_geom
 from .base import AssetType, Part
 from .ground import BANK, CANAL_BED, rings_to_polygon
 

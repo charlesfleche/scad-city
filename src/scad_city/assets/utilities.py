@@ -62,8 +62,8 @@ class UtilityPole(AssetType):
         H = POLE_H
         m = Model()
         wood, dark, ins, steel = (hex_color(c) for c in (WOOD, WOOD_DARK, INSULATOR, STEEL))
-        m.cyl(dark, 0, 0, 0.26, 0.2, 0, 0.6, n=8, top=False)  # buried base, charred
-        m.cyl(wood, 0, 0, 0.2, 0.12, 0.6, H, n=8)
+        m.cyl(dark, 0, 0, 0.26, 0.2, 0, 0.6, n=6, top=False)  # buried base, charred
+        m.cyl(wood, 0, 0, 0.2, 0.12, 0.6, H, n=6)
         m.box(steel, 0.1, 0.16, -0.05, 0.05, 0.3, H - 2.6)  # grounding conduit
         # top crossarm with braces and pin insulators
         m.box(wood, -1.2, 1.2, -0.07, 0.07, H - 0.45, H - 0.3)
@@ -93,8 +93,8 @@ class UtilityPole(AssetType):
             m.box(hex_color("#b9bdc4"), 1.6, 2.4, -0.17, 0.17, H - 1.12, H - 0.9)  # cobra head
             m.box(hex_color("#ffe9a6"), 1.7, 2.3, -0.12, 0.12, H - 1.17, H - 1.12)
         # step bolts
-        for i in range(5):
-            m.box(steel, -0.05, 0.05, -0.17 if i % 2 else 0.12, -0.12 if i % 2 else 0.17, 2.6 + i * 0.5, 2.66 + i * 0.5)
+        for i in range(3):
+            m.box(steel, -0.05, 0.05, -0.17 if i % 2 else 0.12, -0.12 if i % 2 else 0.17, 2.6 + i * 0.8, 2.66 + i * 0.8)
         return m.parts()
 
     def generate(self, shapes_by_asset, seed):

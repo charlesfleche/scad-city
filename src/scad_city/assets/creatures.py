@@ -13,6 +13,7 @@ import shapely
 from shapely.geometry import LineString, Point
 
 from ..mesh import Model
+from ..trim import blob_up
 from ..palette import hex_color, shade
 from ..util import make_rng
 from .base import AssetType, Shape
@@ -43,11 +44,16 @@ PEDESTRIAN_MIX = [("walker_red_coat", 10), ("walker_teal_coat", 10), ("walker_mu
                   ("dog_walker", 8)]
 
 
+def _eye(m, x0, x1, y, z0, z1):
+    """Eye: one front-facing (+Y) quad (a box would cost 10 triangles for a 3 cm feature)."""
+    getattr(m, "m", m).raw(EYE).poly([(x0, y, z0), (x0, y, z1), (x1, y, z1), (x1, y, z0)])
+
+
 def _head(m, kind, hair, skin, y=0.0, z=1.5, r=0.22, lean=0.0):
-    m.blob(skin, (0, y + lean, z), r, r, r * 1.05, n=8, rings=4)
-    m.blob(hair, (0, y + lean - 0.03, z + 0.05), r * 1.08, r * 1.08, r * 0.95, n=8, rings=3, color_top=hair)
-    m.box(EYE, -0.1, -0.05, y + lean + r - 0.02, y + lean + r + 0.02, z + 0.0, z + 0.06)
-    m.box(EYE, 0.05, 0.1, y + lean + r - 0.02, y + lean + r + 0.02, z + 0.0, z + 0.06)
+    blob_up(m, skin, (0, y + lean, z), r, r, r * 1.05, n=8, rings=4)
+    blob_up(m, hair, (0, y + lean - 0.03, z + 0.05), r * 1.08, r * 1.08, r * 0.95, n=8, rings=3, color_top=hair)
+    _eye(m, -0.1, -0.05, y + lean + r + 0.02, z + 0.0, z + 0.06)
+    _eye(m, 0.05, 0.1, y + lean + r + 0.02, z + 0.0, z + 0.06)
 
 
 def _dog(m, ox, oy, coat):
@@ -91,17 +97,17 @@ def build_person(variant: str) -> list:
     hip_z = 0.8 if kind != "elder" else 0.74
     for sx in (-1, 1):
         f = stride * sx
-        m.tube(tc, (sx * 0.1, 0, hip_z), (sx * 0.1, f, 0.08), 0.085, 0.07, n=5)
+        m.tube(tc, (sx * 0.1, 0, hip_z), (sx * 0.1, f, 0.08), 0.085, 0.07, n=5, caps=False)
         m.box(shoe, sx * 0.1 - 0.075, sx * 0.1 + 0.075, f - 0.1, f + 0.17, 0.0, 0.1)
     top = 1.3 if kind != "elder" else 1.22
     m.tube(jc, (0, 0, hip_z - 0.02), (0, lean, top), 0.22, 0.19, n=6)
     for sx in (-1, 1):
         sw = -stride * sx * (1.6 if kind == "jogger" else 1.0)
         if kind == "jogger":
-            m.tube(jc, (sx * 0.26, lean, top - 0.08), (sx * 0.3, lean + 0.2 + sw * 0.5, top - 0.35), 0.055, n=4)
+            m.tube(jc, (sx * 0.26, lean, top - 0.08), (sx * 0.3, lean + 0.2 + sw * 0.5, top - 0.35), 0.055, n=4, caps=False)
             m.blob(sk, (sx * 0.3, lean + 0.24 + sw * 0.5, top - 0.38), 0.055, n=5, rings=2)
         else:
-            m.tube(jc, (sx * 0.26, lean, top - 0.08), (sx * 0.28, lean + sw, top - 0.55), 0.06, n=4)
+            m.tube(jc, (sx * 0.26, lean, top - 0.08), (sx * 0.28, lean + sw, top - 0.55), 0.06, n=4, caps=False)
             m.blob(sk, (sx * 0.28, lean + sw, top - 0.58), 0.055, n=5, rings=2)
     _head(m, kind, hc, sk, z=top + 0.2, lean=lean)
     if kind == "jogger":
@@ -117,14 +123,14 @@ def build_person(variant: str) -> list:
 
 def _kid(s, jc, tc, hc, sk, shoe):
     for sx in (-1, 1):
-        s.tube(tc, (sx * 0.1, 0, 0.8), (sx * 0.1, 0.1 * sx, 0.08), 0.1, 0.08, n=5)
+        s.tube(tc, (sx * 0.1, 0, 0.8), (sx * 0.1, 0.1 * sx, 0.08), 0.1, 0.08, n=5, caps=False)
         s.box(shoe, sx * 0.1 - 0.08, sx * 0.1 + 0.08, 0.1 * sx - 0.1, 0.1 * sx + 0.18, 0.0, 0.1)
     s.tube(jc, (0, 0, 0.78), (0, 0, 1.28), 0.26, 0.22, n=6)
     for sx in (-1, 1):
-        s.tube(jc, (sx * 0.29, 0, 1.2), (sx * 0.4, 0.2 * sx, 0.95), 0.07, n=4)
+        s.tube(jc, (sx * 0.29, 0, 1.2), (sx * 0.4, 0.2 * sx, 0.95), 0.07, n=4, caps=False)
         s.blob(sk, (sx * 0.4, 0.2 * sx, 0.92), 0.065, n=5, rings=2)
-    s.blob(sk, (0, 0, 1.62), 0.3, 0.3, 0.32, n=8, rings=4)
-    s.blob(hc, (0, -0.04, 1.68), 0.325, 0.325, 0.29, n=8, rings=3, color_top=hc)
+    blob_up(s, sk, (0, 0, 1.62), 0.3, 0.3, 0.32, n=8, rings=4)
+    blob_up(s, hc, (0, -0.04, 1.68), 0.325, 0.325, 0.29, n=8, rings=3, color_top=hc)
     s.box(EYE, -0.14, -0.07, 0.27, 0.32, 1.58, 1.68)
     s.box(EYE, 0.07, 0.14, 0.27, 0.32, 1.58, 1.68)
     s.box(C("#d3202e"), -0.28, 0.28, -0.1, 0.12, 1.72, 1.82)  # toque
@@ -133,8 +139,8 @@ def _kid(s, jc, tc, hc, sk, shoe):
 def _cyclist(m, jc, tc, hc, sk, shoe):
     tire, frame = C("#2a2b30"), C("#d3202e")
     for y in (-0.55, 0.55):
-        m.tube(tire, (-0.03, y, 0.36), (0.03, y, 0.36), 0.36, n=10)
-        m.tube(C("#aab0b8"), (-0.035, y, 0.36), (0.035, y, 0.36), 0.2, n=8)
+        m.tube(tire, (-0.03, y, 0.36), (0.03, y, 0.36), 0.36, n=8)
+        m.tube(C("#aab0b8"), (-0.035, y, 0.36), (0.035, y, 0.36), 0.2, n=6)
     m.tube(frame, (0, -0.55, 0.36), (0, -0.05, 0.62), 0.03, n=4)
     m.tube(frame, (0, -0.05, 0.62), (0, 0.45, 0.66), 0.03, n=4)
     m.tube(frame, (0, 0.45, 0.66), (0, 0.55, 0.36), 0.03, n=4)

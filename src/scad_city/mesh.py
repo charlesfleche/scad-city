@@ -238,7 +238,7 @@ class Model:
                 faces.append(list(range(n))[::-1])
         self.solid(color, pts, faces)
 
-    def bar(self, color, p0, p1, w, h=None):
+    def bar(self, color, p0, p1, w, h=None, caps=True):
         """Square-section bar of width w (and height h across) from p0 to p1 (3D points)."""
         h = h or w
         d = _norm(_sub(p1, p0))
@@ -250,7 +250,7 @@ class Model:
         def at(p, a, b):
             return (p[0] + s[0] * a + u[0] * b, p[1] + s[1] * a + u[1] * b, p[2] + s[2] * a + u[2] * b)
         pts = [at(p0, a, b) for a, b in corners] + [at(p1, a, b) for a, b in corners]
-        faces = [[i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i] for i in range(4)] + [[0, 3, 2, 1], [4, 5, 6, 7]]
+        faces = [[i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i] for i in range(4)] + ([[0, 3, 2, 1], [4, 5, 6, 7]] if caps else [])
         self.solid(color, pts, faces)
 
     def tube(self, color, p0, p1, r0, r1=None, n=6, caps=True):
@@ -324,7 +324,7 @@ class Model:
 
 # ---- EoW-style vegetation helpers (appended to Model) ---------------------------------------
 def _model_layer(self, c_side, c_top, c_under, cx, cy, z0, z1, R, n=10, lobe=0.16, dome=0.12, taper=0.78,
-                 rot=0.0, rng=None, droop=0.0):
+                 rot=0.0, rng=None, droop=0.0, under=True):
     """One scalloped leaf layer: flat dark underside, lobed (alternating radius) rim, domed light top.
     `droop` lowers the rim below z0 (pine tiers)."""
     import math
@@ -337,15 +337,17 @@ def _model_layer(self, c_side, c_top, c_under, cx, cy, z0, z1, R, n=10, lobe=0.1
     ctr = (cx, cy, z1 + dome * R)
     lo = [(x, y, z0 - droop) for x, y, _ in ring]
     hi = [(cx + (x - cx) * taper, cy + (y - cy) * taper, z1) for x, y, _ in ring]
+    under_on = under
     top, side, under = self.raw(c_top), self.raw(c_side), self.raw(c_under)
     for i in range(n):
         j = (i + 1) % n
         top.poly([hi[i], hi[j], ctr])
         side.poly([lo[i], lo[j], hi[j], hi[i]])
-        under.poly([(cx, cy, z0 - droop * 0.5), lo[j], lo[i]])
+        if under_on:
+            under.poly([(cx, cy, z0 - droop * 0.5), lo[j], lo[i]])
 
 
-def _model_blade(self, color, x, y, z, tx, ty, tz, w=0.07):
+def _model_blade(self, color, x, y, z, tx, ty, tz, w=0.07, both=True):
     """Grass blade / petal: one flat triangle (2 triangles, double sided) from (x, y, z) to the tip."""
     import math
 
@@ -354,17 +356,20 @@ def _model_blade(self, color, x, y, z, tx, ty, tz, w=0.07):
     tri = [(x + ca * w, y + sa * w, z), (x - ca * w, y - sa * w, z), (tx, ty, tz)]
     r = self.raw(color)
     r.poly(tri)
-    r.poly(tri[::-1])
+    if both:
+        r.poly(tri[::-1])
 
 
-def _model_gem(self, color, c, r):
+def _model_gem(self, color, c, r, sides=4):
     """Tiny pyramid (flower head / berry): 4 triangles, open underneath."""
+    import math
+
     x, y, z = c
-    p = [(x + r, y, z), (x, y + r, z), (x - r, y, z), (x, y - r, z)]
+    p = [(x + r * math.cos(2 * math.pi * i / sides), y + r * math.sin(2 * math.pi * i / sides), z) for i in range(sides)]
     t = (x, y, z + r * 1.1)
     rw = self.raw(color)
-    for i in range(4):
-        rw.poly([p[i], p[(i + 1) % 4], t])
+    for i in range(sides):
+        rw.poly([p[i], p[(i + 1) % sides], t])
 
 
 def flat_parts(geom, z, color):

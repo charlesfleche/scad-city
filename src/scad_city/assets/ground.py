@@ -10,7 +10,8 @@ import math
 from shapely.geometry import box as sbox
 
 from ..palette import hex_color, shade
-from ..mesh import extrude_geom
+from ..mesh import flat_parts
+from ..trim import extrude_geom_nb as extrude_geom
 from .base import AssetType, Param, Part
 
 PARKS = {"park", "garden", "grass", "recreation_ground", "village_green", "meadow", "common"}
@@ -163,16 +164,13 @@ class Ground(AssetType):
             if cls in MOTTLED:
                 cell = 8.0 if cls == "residential" else 8.0
                 for piece, col in mottled_cells(vis, cell, lambda x, y: grass_color(x, y)):
-                    for s_ in extrude_geom(piece, 0, top):
-                        parts.append(Part(s_, col))
+                    parts += flat_parts(piece, top, col)  # decal: sides/bottom are buried
                 if cls in EDGE_BAND:  # darker rim where the lawn meets paths and walls
                     ring = vis.difference(vis.buffer(-1.1))
-                    for s_ in extrude_geom(ring, 0, top + 0.012):
-                        parts.append(Part(s_, shade(hex_color(GRASS_SHADOW), 1.08)))
+                    parts += flat_parts(ring, top + 0.012, shade(hex_color(GRASS_SHADOW), 1.08))
             else:
                 for piece, col in mottled_cells(vis, 12.0, lambda x, y: shade(hex_color(hexc), 0.96 + 0.08 * vnoise(x, y, 40.0, 3))):
-                    for s_ in extrude_geom(piece, 0, top):
-                        parts.append(Part(s_, col))
+                    parts += flat_parts(piece, top, col)
         return parts
 
     def sample(self, rng):

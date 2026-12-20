@@ -69,9 +69,9 @@ class Tree(AssetType):
         for i in range(3):  # root flare wedges
             a = i * 2.1 + 0.4
             m.tube(dark, (math.cos(a) * tr * 1.9, math.sin(a) * tr * 1.9, 0.02), (math.cos(a) * tr * 0.5, math.sin(a) * tr * 0.5, 0.5),
-                   tr * 0.5, tr * 0.3, n=4, caps=False)
+                   tr * 0.5, tr * 0.3, n=3, caps=False)
         if style == "cone":
-            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.7, 0, h * 0.25, n=7)
+            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.7, 0, h * 0.25, n=7, top=False)
             tiers = 4
             for i in range(tiers):
                 f = i / (tiers - 1)
@@ -79,17 +79,17 @@ class Tree(AssetType):
                 z0 = h * (0.12 + 0.2 * i)
                 m.layer(shade(side, 1 + 0.08 * f), top if f > 0.5 else shade(top, 0.9), shade(under, 0.9), 0, 0, z0, z0 + h * 0.22,
                         R, n=8, lobe=0.14, dome=0.0 if i < tiers - 1 else 1.3, taper=0.42 if i < tiers - 1 else 0.28,
-                        rot=i * 0.4, rng=rng, droop=h * 0.05)
+                        rot=i * 0.4, rng=rng, droop=h * 0.05, under=i == 0)
         elif style == "column":
-            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.7, 0, h * 0.3, n=7)
+            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.7, 0, h * 0.3, n=7, top=False)
             for i in range(4):
                 f = i / 3
                 R = h * 0.21 * (1.0 - 0.42 * f)
                 z0 = h * (0.2 + 0.19 * i)
                 m.layer(side, top, under, rng.uniform(-0.15, 0.15), rng.uniform(-0.15, 0.15), z0, z0 + h * 0.26, R, n=8,
-                        lobe=0.15, dome=0.35, taper=0.7, rot=i * 0.5, rng=rng)
+                        lobe=0.15, dome=0.35, taper=0.7, rot=i * 0.5, rng=rng, under=i == 0)
         elif style == "birch":
-            m.cyl(bark, 0, 0, tr * 0.8, tr * 0.5, 0, h * 0.62, n=6)
+            m.cyl(bark, 0, 0, tr * 0.8, tr * 0.5, 0, h * 0.62, n=6, top=False)
             for i in range(4):  # dark bark marks
                 z = h * (0.1 + 0.13 * i)
                 m.cyl((0.18, 0.17, 0.16), 0, 0, tr * 0.82, tr * 0.8, z, z + 0.12, n=6, top=False)
@@ -97,16 +97,16 @@ class Tree(AssetType):
                 m.layer(side, top, under, ox * h, oy * h, h * z0, h * (z0 + 0.22), h * R, n=8, lobe=0.16, dome=0.3, taper=0.72,
                         rot=z0 * 7, rng=rng)
         elif style == "wide":
-            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.8, 0, h * 0.42, n=7)
+            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.8, 0, h * 0.42, n=7, top=False)
             for z0, R, ox, oy in ((0.34, 0.4, 0, 0), (0.44, 0.3, 0.22, 0.12), (0.5, 0.28, -0.2, -0.1), (0.6, 0.22, 0, 0)):
                 m.layer(side, top, under, ox * h, oy * h, h * z0, h * (z0 + 0.14), h * R, n=10, lobe=0.15, dome=0.2, taper=0.82,
                         rot=z0 * 9, rng=rng)
         else:  # round: 3 stacked scalloped layers + 2 side lumps, hidden short trunk
-            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.8, 0, h * 0.42, n=7)
-            for z0, R, ox, oy, n in ((0.26, 0.38, 0, 0, 10), (0.4, 0.3, 0.05, 0.02, 10), (0.56, 0.22, -0.03, 0.02, 8),
+            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.8, 0, h * 0.42, n=7, top=False)
+            for z0, R, ox, oy, n in ((0.26, 0.38, 0, 0, 10), (0.4, 0.3, 0.05, 0.02, 8), (0.56, 0.22, -0.03, 0.02, 8),
                                      (0.3, 0.2, 0.3, 0.12, 8)):
                 m.layer(side, top, under, ox * h, oy * h, h * (z0 + 0.1), h * (z0 + 0.3), h * R, n=n, lobe=0.15, dome=0.25, taper=0.8,
-                        rot=z0 * 8, rng=rng)
+                        rot=z0 * 8, rng=rng, under=z0 in (0.26, 0.3))  # undersides of the upper layers sit inside the lower ones
         return m.parts()
 
     def generate(self, shapes_by_asset, seed):

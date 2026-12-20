@@ -22,7 +22,8 @@ from shapely.geometry import LineString, MultiPoint, Point, Polygon
 from shapely.geometry import box as sbox
 from shapely.ops import unary_union
 
-from ..mesh import Model, extrude_geom, flat_parts
+from ..mesh import Model, flat_parts
+from ..trim import blob_up, extrude_geom_nb as extrude_geom
 from ..palette import hex_color, shade
 from ..util import make_rng
 from .base import AssetType, Param, Part, Shape
@@ -518,14 +519,14 @@ class GardenGround(AssetType):
             parts.extend(Part(s, col) for s in extrude_geom(g, z0, z1))
 
         for kind, polys in sorted(by.items()):
-            g = unary_union(polys).buffer(0)
+            g = unary_union(polys).buffer(0).simplify(0.05)
             c = hex_color(self.COLORS.get(kind, "#8fd16a"))
             if kind == "lawn":  # mowed lawn: lighter and slightly raised over the mottled landuse
                 for piece, col in mottled_cells(g, 5.0, lambda x, y: shade(grass_color(x, y, 11), 1.08)):
                     parts.extend(flat_parts(piece, 0.05, col))
             elif kind in ("bed", "alley_bed"):
-                ex(g, 0.02, 0.085, c)
-                ex(g.difference(g.buffer(-0.14)), 0.02, 0.12, hex_color("#c9bfa6"))  # stone edging
+                parts += flat_parts(g, 0.085, c)  # sides are hidden by the stone edging
+                ex(g.difference(g.buffer(-0.14, join_style=2)), 0.02, 0.12, hex_color("#c9bfa6"))  # stone edging
             elif kind == "veg":
                 ex(g, 0.02, 0.08, c)
                 for p in _explode(g):
@@ -546,8 +547,8 @@ class GardenGround(AssetType):
                     ex(piece, 0.02, 0.07, col) if piece.area > 0.7 else parts.extend(flat_parts(piece, 0.07, col))
             elif kind == "hedge":
                 ex(g, 0.0, 0.8, hex_color(GRASS_SHADOW))
-                ex(g.buffer(-0.04), 0.8, 1.0, hex_color(GRASS_MID))
-                ex(g.buffer(-0.12), 1.0, 1.08, hex_color(GRASS_LIT))
+                ex(g.buffer(-0.04, join_style=2), 0.8, 1.0, hex_color(GRASS_MID))
+                parts += flat_parts(g.buffer(-0.12, join_style=2), 1.08, hex_color(GRASS_LIT))
             elif kind == "fence":
                 ex(g, 0.0, 1.05, c)
                 ex(g.buffer(0.03, join_style=2), 1.05, 1.15, shade(c, 0.78))
@@ -594,11 +595,11 @@ class Bush(_Instanced):
         under, mid, top = hex_color("#2f7a3a"), hex_color("#4aa84e"), hex_color("#7bcb5a")
         z = Z0
         if variant == 1:  # boxwood: one chunky rounded block
-            m.blob(under, (0, 0, z + 0.42), 0.62, 0.62, 0.45, n=8, rings=3, rng=rng, jitter=0.05, color_top=mid)
+            blob_up(m, under, (0, 0, z + 0.42), 0.62, 0.62, 0.45, n=8, rings=3, rng=rng, jitter=0.05, color_top=mid)
             m.blob(mid, (0, 0, z + 0.62), 0.45, 0.45, 0.3, n=7, rings=2, color_top=top)
         else:
             for dx, dy, r in ((0, 0, 0.62), (0.5, 0.2, 0.42), (-0.4, -0.3, 0.46)):
-                m.blob(mid, (dx, dy, z + r * 0.7), r, r, r * 0.8, n=7, rings=3, rng=rng, jitter=0.08, color_top=top)
+                blob_up(m, mid, (dx, dy, z + r * 0.7), r, r, r * 0.8, n=6, rings=3, rng=rng, jitter=0.08, color_top=top)
         flower = {2: "#f08fb0", 3: "#fffaf0", 4: "#8aa8e8", 5: "#b48ad8"}.get(variant)
         if variant == 4:
             for dx, dy in ((0.1, 0.1), (-0.35, -0.25), (0.45, 0.2)):
@@ -626,14 +627,14 @@ class GrassTuft(_Instanced):
         m = Model()
         cols = [("#6fbf4a", "#8ddb5e"), ("#58b24c", "#9be065"), ("#cdbb7a", "#e6d79a")][variant % 3]
         h = (0.45, 0.9, 0.6)[variant % 3]
-        n = (7, 8, 7)[variant % 3]
+        n = (4, 5, 4)[variant % 3]
         for i in range(n):
             a = i * 2 * math.pi / n + rng.uniform(-0.2, 0.2)
             r0 = rng.uniform(0.02, 0.12)
             lean = rng.uniform(0.12, 0.3) * (1.8 if variant == 1 else 1.0)
             hh = h * rng.uniform(0.65, 1.15)
             m.blade(hex_color(cols[i % 2]), math.cos(a) * r0, math.sin(a) * r0, Z0, math.cos(a) * (r0 + lean), math.sin(a) * (r0 + lean),
-                    Z0 + hh, w=0.11 if variant != 1 else 0.08)
+                    Z0 + hh, w=0.17 if variant != 1 else 0.12)
         if variant == 1:
             for i in range(3):
                 a = i * 2.3
@@ -654,17 +655,17 @@ class FlowerPatch(_Instanced):
     def build(self, params, variant, rng):
         m = Model()
         leaf, leaf_top = hex_color("#3c8f48"), hex_color("#6fbf4a")
-        m.blob(leaf, (0, 0, Z0 + 0.1), 0.55, 0.5, 0.22, n=7, rings=2, color_top=leaf_top)
+        blob_up(m, leaf, (0, 0, Z0 + 0.1), 0.55, 0.5, 0.22, n=7, rings=2, color_top=leaf_top)
         for k in range(3):
             a = k * 2.1
             m.blade(leaf_top, math.cos(a) * 0.1, math.sin(a) * 0.1, Z0, math.cos(a) * 0.5, math.sin(a) * 0.5, Z0 + 0.45, w=0.1)
-        for k in range(6):
+        for k in range(5):
             a = k * 2.4 + 0.4
             r = 0.12 + 0.14 * (k % 3)
             col = self.COLORS[variant] if variant < 6 else self.COLORS[k % 6]
             hgt = 0.42 + 0.14 * (k % 3)
-            m.blade(leaf, math.cos(a) * r, math.sin(a) * r, Z0 + 0.08, math.cos(a) * r, math.sin(a) * r + 0.001, Z0 + hgt, w=0.03)
-            m.gem(hex_color(col), (math.cos(a) * r, math.sin(a) * r, Z0 + hgt + 0.04), 0.115)
+            m.blade(leaf, math.cos(a) * r, math.sin(a) * r, Z0 + 0.08, math.cos(a) * r, math.sin(a) * r + 0.001, Z0 + hgt, w=0.03, both=False)
+            m.gem(hex_color(col), (math.cos(a) * r, math.sin(a) * r, Z0 + hgt + 0.04), 0.125, sides=3)
         return m.parts()
 
 
@@ -684,7 +685,7 @@ class YardTree(_Instanced):
         under, side, top = (hex_color(c) for c in self.LOOK[variant % 5])
         m = Model()
         bark = hex_color("#7a4b2c")
-        m.cyl(bark, 0, 0, 0.3, 0.2, Z0, h * 0.5, n=6)
+        m.cyl(bark, 0, 0, 0.3, 0.2, Z0, h * 0.5, n=6, top=False)
         if variant == 3:  # thuja: tall column
             for i in range(3):
                 m.layer(side, top, under, 0, 0, Z0 + h * 0.12 + i * h * 0.27, Z0 + h * 0.38 + i * h * 0.27, h * 0.2 * (1 - 0.25 * i), n=8,

@@ -120,22 +120,22 @@ class Barrier(AssetType):
             for pt in (a,):
                 m.bar(post, self._p(pt, 0), self._p(pt, h + (0.1 if style == "iron" else 0.0)), 0.09 if style != "chain_link" else 0.07)
             if style == "iron":
-                m.bar(dark, self._p(a, h - 0.05), self._p(b, h - 0.05), 0.05, 0.07)
-                m.bar(dark, self._p(a, 0.25), self._p(b, 0.25), 0.05, 0.07)
+                m.bar(dark, self._p(a, h - 0.05), self._p(b, h - 0.05), 0.05, 0.07, caps=False)
+                m.bar(dark, self._p(a, 0.25), self._p(b, 0.25), 0.05, 0.07, caps=False)
                 L = math.dist(a, b)
                 n = max(2, round(L / 0.5))
                 for k in range(1, n):
                     t = k / n
                     x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
-                    m.bar(dark, (x, y, 0.25), (x, y, h), 0.025, 0.025)
+                    m.bar(dark, (x, y, 0.25), (x, y, h), 0.025, 0.025, caps=False)
                 m.blob(dark, (a[0], a[1], h + 0.14), 0.07, n=5, rings=2)
             elif style == "wood":
-                m.bar(wood, self._p(a, h / 2 - 0.02), self._p(b, h / 2 - 0.02), 0.05, h - 0.12)
-                m.bar(c("#8a6845"), self._p(a, h - 0.03), self._p(b, h - 0.03), 0.09, 0.05)
+                m.bar(wood, self._p(a, h / 2 - 0.02), self._p(b, h / 2 - 0.02), 0.05, h - 0.12, caps=False)
+                m.bar(c("#8a6845"), self._p(a, h - 0.03), self._p(b, h - 0.03), 0.09, 0.05, caps=False)
             else:  # chain link: mesh panel + top rail
-                m.bar(c("#b9c4cf"), self._p(a, h / 2), self._p(b, h / 2), 0.02, h - 0.2)
-                m.bar(steel, self._p(a, h - 0.04), self._p(b, h - 0.04), 0.045, 0.045)
-                m.bar(steel, self._p(a, 0.08), self._p(b, 0.08), 0.03, 0.03)
+                m.bar(c("#b9c4cf"), self._p(a, h / 2), self._p(b, h / 2), 0.02, h - 0.2, caps=False)
+                m.bar(steel, self._p(a, h - 0.04), self._p(b, h - 0.04), 0.045, 0.045, caps=False)
+                m.bar(steel, self._p(a, 0.08), self._p(b, 0.08), 0.03, 0.03, caps=False)
         last = segs[-1][1]
         post = {"chain_link": steel, "wood": c("#8a6845"), "iron": dark}[style]
         m.bar(post, self._p(last, 0), self._p(last, h), 0.09 if style != "chain_link" else 0.07)
@@ -145,8 +145,8 @@ class Barrier(AssetType):
         greens = [c("#3fa653"), c("#4fb85a"), c("#35965a")]
         for a, b in segs:
             col = r.choice(greens)
-            m.bar(col, self._p(a, h / 2), self._p(b, h / 2), 0.8, h)
-            m.bar(c("#6ccf62"), self._p(a, h + 0.04), self._p(b, h + 0.04), 0.6, 0.14)
+            m.bar(col, self._p(a, h / 2), self._p(b, h / 2), 0.8, h, caps=False)
+            m.bar(c("#6ccf62"), self._p(a, h + 0.04), self._p(b, h + 0.04), 0.6, 0.14, caps=False)
 
     def _wall(self, m, segs, sp, h, r):
         style = sp.get("style") or r.choice(["brick", "stone", "concrete"])
@@ -154,26 +154,26 @@ class Barrier(AssetType):
         col = c({"brick": "#b5573a", "stone": "#a99f8a", "concrete": "#bdb9ae"}[style])
         cap = c({"brick": "#d9cdb2", "stone": "#cfc7b4", "concrete": "#d6d2c8"}[style])
         for a, b in segs:
-            m.bar(col, self._p(a, h / 2 - 0.05), self._p(b, h / 2 - 0.05), 0.32, h - 0.1)
-            m.bar(cap, self._p(a, h - 0.05), self._p(b, h - 0.05), 0.42, 0.1)
+            m.bar(col, self._p(a, h / 2 - 0.05), self._p(b, h / 2 - 0.05), 0.32, h - 0.1, caps=False)
+            m.bar(cap, self._p(a, h - 0.05), self._p(b, h - 0.05), 0.42, 0.1, caps=False)
 
     def _retaining_wall(self, m, segs, sp, h, r):
         h = h or 0.9
         col, cap = c(r.choice(["#a39b88", "#b0a794"])), c("#cfc7b4")
         for a, b in segs:
-            m.bar(col, self._p(a, h / 2), self._p(b, h / 2), 0.55, h)
-            m.bar(cap, self._p(a, h + 0.04), self._p(b, h + 0.04), 0.62, 0.08)
+            m.bar(col, self._p(a, h / 2), self._p(b, h / 2), 0.55, h, caps=False)
+            m.bar(cap, self._p(a, h + 0.04), self._p(b, h + 0.04), 0.62, 0.08, caps=False)
 
     def _jersey(self, m, segs, sp, h, r):
         for a, b in segs:
-            m.bar(c("#c9c6bd"), self._p(a, 0.2), self._p(b, 0.2), 0.62, 0.4)
-            m.bar(c("#d6d3ca"), self._p(a, 0.62), self._p(b, 0.62), 0.34, 0.44)
-            m.bar(c("#e8782c"), self._p(a, 0.9), self._p(b, 0.9), 0.36, 0.06)
+            m.bar(c("#c9c6bd"), self._p(a, 0.2), self._p(b, 0.2), 0.62, 0.4, caps=False)
+            m.bar(c("#d6d3ca"), self._p(a, 0.62), self._p(b, 0.62), 0.34, 0.44, caps=False)
+            m.bar(c("#e8782c"), self._p(a, 0.9), self._p(b, 0.9), 0.36, 0.06, caps=False)
 
     def _guard_rail(self, m, segs, sp, h, r):
         for i, (a, b) in enumerate(segs):
             m.bar(c(STEEL), self._p(a, 0), self._p(a, 0.8), 0.08, 0.08)
-            m.bar(c("#c3c8ce"), self._p(a, 0.62), self._p(b, 0.62), 0.06, 0.3)
+            m.bar(c("#c3c8ce"), self._p(a, 0.62), self._p(b, 0.62), 0.06, 0.3, caps=False)
         m.bar(c(STEEL), self._p(segs[-1][1], 0), self._p(segs[-1][1], 0.8), 0.08, 0.08)
 
     def sample(self, rng):
