@@ -7,6 +7,7 @@ import math
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
+from .. import ground_ctx
 from ..palette import hex_color
 from ..trim import extrude_geom_nb as extrude_geom
 from .base import AssetType, Part
@@ -32,6 +33,7 @@ class Water(AssetType):
     variant_count = 1
     guide_color = "#4aa3d8"
     params: list = []
+    drape_lift = 0.0
 
     def overpass(self):
         return ['way["natural"="water"]', 'relation["natural"="water"]', 'way["waterway"="riverbank"]']
@@ -41,17 +43,39 @@ class Water(AssetType):
 
     def build_aggregate(self, shapes, params, variant, rng, extent, water):
         ext = rings_to_polygon(extent)
-        wat = unary_union([rings_to_polygon(s["rings"]) for s in shapes]).buffer(0)
+        if not ground_ctx.active():
+            return self.build_body(unary_union([rings_to_polygon(s["rings"]) for s in shapes]).buffer(0), ext, rng, 0.0)
+        # on the terrain: one flat water body per level (plan gives each OSM water polygon the level of its shore)
+        by_level: dict[float, list] = {}
+        for s in shapes:
+            by_level.setdefault(round(float(s["params"].get("level", 0.0)), 2), []).append(rings_to_polygon(s["rings"]))
+        parts = []
+        for lv in sorted(by_level):
+            parts += self.build_body(unary_union(by_level[lv]).buffer(0), ext, rng, lv)
+        return parts
+
+    def build_body(self, wat, ext, rng, lv):
+        """Quay walls, the water block and its surface layers of one body (`lv` = the level the flat model is shifted by)."""
         geom = wat.intersection(ext)
         wall = wat.buffer(BANK).difference(wat).intersection(ext)
         stone = hex_color(STONE)
-        lip = [Part(s, hex_color(LIP)) for s in extrude_geom(wall, WALL_TOP, WALL_TOP + 0.08)]
-        parts = [Part(s, stone) for s in extrude_geom(wall, CANAL_BED, WALL_TOP)] + lip
-        parts += [Part(s, hex_color(WATER)) for s in extrude_geom(geom, CANAL_BED, WATER_LEVEL)]
+        on_terrain = ground_ctx.active()
+        if on_terrain:
+            # quay walls follow the bank (top >= the water surface + 0.15), bottom stays at the bed
+            wl = (lv + CANAL_BED, lv + WATER_LEVEL + 0.15)
+            parts = [Part(s, stone, wall=wl) for s in extrude_geom(wall, -1.0, WALL_TOP)]
+            parts += [Part(s, hex_color(LIP), wall=wl) for s in extrude_geom(wall, WALL_TOP, WALL_TOP + 0.08)]
+            parts += [Part(s, hex_color(WATER), fixed=True)
+                      for s in extrude_geom(geom, lv + CANAL_BED - 0.6, lv + WATER_LEVEL)]
+        else:
+            lip = [Part(s, hex_color(LIP)) for s in extrude_geom(wall, WALL_TOP, WALL_TOP + 0.08)]
+            parts = [Part(s, stone) for s in extrude_geom(wall, CANAL_BED, WALL_TOP)] + lip
+            parts += [Part(s, hex_color(WATER)) for s in extrude_geom(geom, CANAL_BED, WATER_LEVEL)]
 
         def layer(g, color, dz):
             g = g.intersection(ext).simplify(0.05)
-            return [Part(s, hex_color(color)) for s in extrude_geom(g, WATER_LEVEL + dz - 0.02, WATER_LEVEL + dz)]
+            return [Part(s, hex_color(color), fixed=on_terrain)
+                    for s in extrude_geom(g, lv + WATER_LEVEL + dz - 0.02, lv + WATER_LEVEL + dz)]
 
         # depth gradient: deeper blue core, light shallow band along the banks, thin foam line at the wall
         parts += layer(wat.buffer(-4.0, 2), WATER_DEEP, 0.02)
