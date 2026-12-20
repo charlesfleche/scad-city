@@ -300,7 +300,7 @@ def render_frames(stage: str, out_dir: str | Path, frames: list[int], camera: st
         print("warning: usdrecord not found; skipping render", file=sys.stderr)
         return []
     spec = ",".join(str(f) for f in frames)
-    cmd = [exe, "--disableCameraLight", "--camera", camera, "-w", str(width), "--frames", spec, stage,
+    cmd = [exe, "--disableCameraLight", "--purposes", "render", "--camera", camera, "-w", str(width), "--frames", spec, stage,
            str(out_dir / "frame.####.png")]
     r = subprocess.run(cmd, env=env, capture_output=True, text=True)
     files = sorted(out_dir.glob("frame.*.png"))

@@ -49,8 +49,9 @@ def render(stage: str, out: str, camera: str = "/World/cameras/iso", width: int 
         return False
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     # run through the script shebang: the python picked by PATH may be a uv tool env
-    # purposes: `default` is always rendered; the OSM shapes are `guide` and hidden unless asked for
-    cmd = [exe, "--disableCameraLight", *(["--purposes", "guide"] if guides else []),
+    # purposes: `default` is always rendered; the scene geometry is `render`; the tile proxies (`proxy`) are not
+    # drawn (they would double the render geometry); the OSM shapes are `guide`, hidden unless asked for
+    cmd = [exe, "--disableCameraLight", "--purposes", "render,guide" if guides else "render",
            "--camera", camera, "-w", str(width), stage, out]
     r = subprocess.run(cmd, env=env, capture_output=True, text=True)
     if r.returncode != 0 or not Path(out).exists():

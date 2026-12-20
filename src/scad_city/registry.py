@@ -142,5 +142,5 @@ def core_files() -> list[str]:
     from pathlib import Path
 
     here, cwd = Path(__file__).parent, Path.cwd()
-    out = [here / n for n in ("cli.py", "usdio.py", "assetgen.py")]
+    out = [here / n for n in ("cli.py", "usdio.py", "assetgen.py", "proxy.py", "tiles.py", "grid.py")]
     return [str(f.relative_to(cwd)) if f.is_relative_to(cwd) else str(f) for f in out]

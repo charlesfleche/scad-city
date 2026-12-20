@@ -152,6 +152,7 @@ class PowerLine(AssetType):
     name = "power_line"
     layer = "utilities"
     kind = "aggregate"
+    tile_clip = False  # a span joins two poles: never cut at a tile edge
     geometry = "line"
     variant_names = ["default"]
     variant_count = 1
@@ -244,6 +245,7 @@ class ServiceDrop(AssetType):
     name = "service_drop"
     layer = "utilities"
     kind = "aggregate"
+    tile_clip = False  # a span joins two poles: never cut at a tile edge
     geometry = "line"
     variant_names = ["default"]
     variant_count = 1

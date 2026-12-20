@@ -80,3 +80,28 @@ def tiles_in_bbox(bbox: tuple[float, float, float, float]) -> list[tuple[int, in
     i0, j0 = tile_of(x0, y0)
     i1, j1 = tile_of(x1, y1)
     return [(i, j) for j in range(j0, j1 + 1) for i in range(i0, i1 + 1)]
+
+
+# ---- USD paths: /World/tiles/<tile>/<layer>/<osm id> ----------------------------------------------
+TILES_ROOT = "/World/tiles"
+
+
+def tile_prim_path(name: str) -> str:
+    return f"{TILES_ROOT}/{name}"
+
+
+def tile_in_path(path: str) -> str | None:
+    """The tile name of a prim path under /World/tiles/<tile>/..., else None."""
+    parts = str(path).split("/")
+    if len(parts) >= 4 and parts[1] == "World" and parts[2] == "tiles" and _NAME_RE.match(parts[3]):
+        return parts[3]
+    return None
+
+
+def origin_of_name(name: str) -> tuple[float, float]:
+    return tile_origin(*parse_tile_name(name))
+
+
+def tile_name_of(x: float, y: float) -> str:
+    """Name of the tile that contains island point (x, y)."""
+    return tile_name(*tile_of(x, y))

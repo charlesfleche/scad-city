@@ -46,21 +46,21 @@ def main(area: str):
     mx, my = (ax + bx) / 2, (ay + by) / 2
     r = DIAMETER / 2
     layer = Sdf.Layer.FindOrOpen(str(path))
-    silo = registry.get("silo")
     for k in range(COUNT):
         s = (k - (COUNT - 1) / 2) * DIAMETER
         cx, cy = mx + tx * s + nx * (r + 0.25), my + ty * s + ny * (r + 0.25)
         circle = [(cx + r * math.cos(2 * math.pi * j / 24), cy + r * math.sin(2 * math.pi * j / 24)) for j in range(24)]
         shape = Shape("polygon", [circle], {"height": HEIGHT}, "", "silo")  # no osmId: it is hand-added
         name = f"allez_up_silo_{k + 1}"
-        spec = layer.GetPrimAtPath(f"/World/industrial/{name}")
+        path_ = guide.hand_shape_path(shape, name)
+        spec = layer.GetPrimAtPath(path_)
         if spec:
             del spec.nameParent.nameChildren[name]
-        guide.write_shape(layer, shape, "/World/industrial", name, guide.DEFAULT_GUIDE_Z, silo.shape_color(shape), 1.0)
+        prim = guide.add_hand_shape(layer, shape, name, guide.DEFAULT_GUIDE_Z)
         # hand-added prims have no OSM id: drop the empty one write_shape authored
-        osm_id = layer.GetPrimAtPath(f"/World/industrial/{name}").attributes.get("city:osmId")
+        osm_id = layer.GetPrimAtPath(prim).attributes.get("city:osmId")
         if osm_id is not None:
-            layer.GetPrimAtPath(f"/World/industrial/{name}").RemoveProperty(osm_id)
+            layer.GetPrimAtPath(prim).RemoveProperty(osm_id)
     layer.Save()
     print(f"{path}: added {COUNT} silos along the wall ({ax:.1f},{ay:.1f})-({bx:.1f},{by:.1f})")
 

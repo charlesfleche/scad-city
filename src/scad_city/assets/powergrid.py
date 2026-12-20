@@ -141,6 +141,7 @@ class HvLine(AssetType):
     name = "hv_line"
     layer = "hv_lines"
     kind = "aggregate"
+    tile_clip = False  # a span joins two poles: never cut at a tile edge
     geometry = "line"
     variant_names = ["default"]
     variant_count = 1

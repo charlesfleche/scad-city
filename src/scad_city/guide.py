@@ -1,13 +1,14 @@
-"""The OSM layer (`scenes/<area>/osm.usda`): one flat-polygon *guide* prim per OSM element.
+"""The OSM layers (`scenes/<area>/osm.usda` + `osm/<tile>.usdc`): one flat-polygon *guide* prim per OSM element.
 
-Layout (Z-up, meters; x = east, y = north around a local origin stored in the layer metadata):
+Layout (Z-up, meters; x = east, y = north around the island origin `grid.py`, stored in the layer metadata;
+the geometry of a tile is local to the tile's south-west corner, which the tile Xform translates):
 
-    /World/<layer>/<name>            Xform   custom token  city:asset      = "building_residential"
+    /World/tiles/<tile>/<layer>/<name>  Xform   custom token  city:asset      = "building_residential"
                                              custom string city:osmId      = "way/123"
                                              custom <type> city:<param>    one per param OSM knows
                                              custom point3f[] city:outline / city:centerline / ...
                                              customData = {scad_city = {tags = {...}}}
-    /World/<layer>/<name>/guide      Mesh    purpose = "guide": flat triangulated polygon / ribbon / disc
+    .../<name>/guide                 Mesh    purpose = "guide": flat triangulated polygon / ribbon / disc
 
 `<name>` is `way_123`, `node_45`, `rel_9` (OSM) or `gen_<asset>_<hash>` (elements invented at
 fetch time: scattered trees, street lamps...). `read_scene()` is the inverse: it reads the
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import math
 import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -26,7 +28,7 @@ import shapely
 from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 from shapely.geometry import LineString, Point, Polygon
 
-from . import registry, usdio
+from . import grid, registry, tiles, usdio
 from .assets.base import Shape
 from .palette import hex_color
 from .util import short_hash
@@ -133,6 +135,7 @@ def write_shape(layer: Sdf.Layer, shape: Shape, parent: str, name: str, z: float
     A = Sdf.ValueTypeNames
     path = f"{parent}/{name}"
     x = usdio.sdf_prim(layer, path, "Xform")
+    x.kind = "group"  # keeps the model hierarchy unbroken down to the `render` component below it
     usdio.sdf_attr(x, "city:asset", A.Token, shape.asset, custom=True)
     usdio.sdf_attr(x, "city:osmId", A.String, shape.id, custom=True)
     for k, v in sorted(shape.params.items()):
@@ -156,9 +159,41 @@ def write_shape(layer: Sdf.Layer, shape: Shape, parent: str, name: str, z: float
     define_guide_mesh(layer, f"{path}/guide", pts, tris, z, color)
 
 
-def write_osm_layer(path: str | Path, shapes: dict[str, list[Shape]], meta: dict) -> dict[str, int]:
-    """Write osm.usda from `{asset: [Shape]}`. `meta` goes to customLayerData["scad_city"]
-    (origin, area, bbox, seed, command...). Returns the number of prims per asset."""
+def owner_tile(shape: Shape) -> str:
+    """The tile that owns a shape: the one holding its centroid (a feature is never duplicated)."""
+    ring = shape.rings[0]
+    if shape.kind == "point":
+        cx, cy = ring[0]
+    else:
+        try:
+            g = Polygon(ring, shape.rings[1:]) if shape.kind == "polygon" else LineString(ring)
+            c = g.centroid
+            cx, cy = (c.x, c.y) if not c.is_empty else ring[0]
+        except Exception:
+            cx = sum(p[0] for p in ring) / len(ring)
+            cy = sum(p[1] for p in ring) / len(ring)
+    return grid.tile_name_of(cx, cy)
+
+
+def localized(shape: Shape, ox: float, oy: float) -> Shape:
+    """The same shape in the local frame of a tile whose south-west corner is (ox, oy)."""
+    rings = [[(x - ox, y - oy) for x, y in r] for r in shape.rings]
+    return Shape(shape.kind, rings, shape.params, shape.id, shape.asset, shape.tags, shape.prim)
+
+
+def by_tile(shapes: dict[str, list[Shape]]) -> dict[str, dict[str, list[Shape]]]:
+    """{asset: [Shape]} (island coordinates) -> {tile: {asset: [Shape]}} by centroid ownership."""
+    out: dict[str, dict[str, list[Shape]]] = {}
+    for asset, items in shapes.items():
+        for s in items:
+            out.setdefault(owner_tile(s), {}).setdefault(asset, []).append(s)
+    return out
+
+
+def write_tile_layer(path: str | Path, tile: str, shapes: dict[str, list[Shape]], meta: dict | None = None
+                     ) -> dict[str, int]:
+    """Write one tile's OSM layer `<path>` from `{asset: [Shape]}` in island coordinates (stored tile-local).
+    Returns the number of prims per asset."""
     from .assets.ground import PRIORITY
 
     path = Path(path)
@@ -168,27 +203,83 @@ def write_osm_layer(path: str | Path, shapes: dict[str, list[Shape]], meta: dict
     layer.defaultPrim = "World"
     layer.pseudoRoot.SetInfo("upAxis", "Z")
     layer.pseudoRoot.SetInfo("metersPerUnit", 1.0)
-    usdio.sdf_prim(layer, "/World", "Xform")
     types = registry.all_types()
+    ox, oy = grid.origin_of_name(tile)
     counts: dict[str, int] = {}
-    for lname in registry.layers():
-        usdio.sdf_prim(layer, f"/World/{lname}", "Xform")
+    used: dict[str, set[str]] = {}
     with Sdf.ChangeBlock():  # batch the notices: one per spec made authoring 160k prims several times slower
+        tiles.define_tile(layer, tile)
         for asset, items in shapes.items():
             t = types[asset]
             counts[asset] = len(items)
-            used: set[str] = set()
+            if items and t.layer not in used:
+                used[t.layer] = set()
+                tiles.define_layer_prim(layer, tile, t.layer)
             for s in items:
                 name = prim_name(s)
-                while name in used:
+                while name in used[t.layer]:
                     name += "_"
-                used.add(name)
+                used[t.layer].add(name)
                 z = GUIDE_Z.get(t.layer, DEFAULT_GUIDE_Z)
                 if asset == "ground":
                     z += 0.02 * PRIORITY.get(s.params.get("landuse"), 2)
-                write_shape(layer, s, f"/World/{t.layer}", name, z, t.shape_color(s), t.guide_radius)
+                write_shape(layer, localized(s, ox, oy), f"{grid.tile_prim_path(tile)}/{t.layer}", name, z,
+                            t.shape_color(s), t.guide_radius)
+    usdio.set_layer_meta(layer, {"kind": "osm-tile", "tile": tile, **(meta or {})})
+    layer.Save()
+    return counts
+
+
+def hand_shape_path(shape: Shape, name: str) -> str:
+    """Where `add_hand_shape` puts a shape: /World/tiles/<tile>/<layer>/<name>."""
+    return f"{grid.tile_prim_path(owner_tile(shape))}/{registry.get(shape.asset).layer}/{name}"
+
+
+def add_hand_shape(layer: Sdf.Layer, shape: Shape, name: str, z: float = DEFAULT_GUIDE_Z) -> str:
+    """Hand-add a shape (island coordinates) to a layer, normally the selection layer: it is authored under the
+    tile that owns it, in tile-local coordinates, like the imported ones. Returns the prim path."""
+    t = registry.get(shape.asset)
+    tile = owner_tile(shape)
+    ox, oy = grid.origin_of_name(tile)
+    tiles.define_tile(layer, tile)
+    tiles.define_layer_prim(layer, tile, t.layer)
+    parent = f"{grid.tile_prim_path(tile)}/{t.layer}"
+    write_shape(layer, localized(shape, ox, oy), parent, name, z, t.shape_color(shape), t.guide_radius)
+    return f"{parent}/{name}"
+
+
+def write_osm_root(folder: str | Path, tile_files: list[Path], meta: dict) -> Path:
+    """`<folder>/osm.usda`: sublayers every tile layer (`osm/<tile>.usd[ac]`) and carries the metadata
+    (origin, area, bbox, seed, command). Small: the geometry is in the tile layers."""
+    folder = Path(folder)
+    out = folder / "osm.usda"
+    out.unlink(missing_ok=True)
+    layer = Sdf.Layer.CreateNew(str(out))
+    layer.defaultPrim = "World"
+    layer.pseudoRoot.SetInfo("upAxis", "Z")
+    layer.pseudoRoot.SetInfo("metersPerUnit", 1.0)
+    for f in sorted(tile_files, key=lambda f: f.name):
+        layer.subLayerPaths.append(usdio.rel(out, f))
+    usdio.sdf_prim(layer, "/World", "Xform").kind = "group"
     usdio.set_layer_meta(layer, meta)
     layer.Save()
+    return out
+
+
+def write_osm_layer(folder: str | Path, shapes: dict[str, list[Shape]], meta: dict, fmt: str = "usdc"
+                    ) -> dict[str, int]:
+    """Write `<folder>/osm.usda` and one `<folder>/osm/<tile>.<fmt>` per tile holding shapes, from
+    `{asset: [Shape]}` in island coordinates. Returns the number of prims per asset."""
+    folder = Path(folder)
+    shutil.rmtree(folder / "osm", ignore_errors=True)
+    counts: dict[str, int] = {n: 0 for n in shapes}
+    files = []
+    for tile, per_asset in sorted(by_tile(shapes).items()):
+        f = folder / "osm" / f"{tile}.{fmt}"
+        for n, c in write_tile_layer(f, tile, per_asset).items():
+            counts[n] += c
+        files.append(f)
+    write_osm_root(folder, files, meta)
     return counts
 
 
@@ -213,15 +304,33 @@ def osm_meta(stage: Usd.Stage) -> dict:
     raise ValueError("no OSM layer (customLayerData scad_city.origin) in the sublayers: run `scad-city import`")
 
 
-def _ring(attr) -> list[tuple[float, float]]:
-    return [(float(p[0]), float(p[1])) for p in (attr.Get() or [])]
+def _ring(attr, origin=(0.0, 0.0)) -> list[tuple[float, float]]:
+    """Points of a point3f[] attribute, shifted by `origin` (the tile's corner: tile-local -> island meters)."""
+    return [(float(p[0]) + origin[0], float(p[1]) + origin[1]) for p in (attr.Get() or [])]
+
+
+def tile_origin_of_prim(prim: Usd.Prim) -> tuple[float, float]:
+    """South-west corner of the tile a prim lives in (0, 0 for prims outside /World/tiles)."""
+    t = grid.tile_in_path(str(prim.GetPath()))
+    return grid.origin_of_name(t) if t else (0.0, 0.0)
+
+
+def layer_prims(stage: Usd.Stage, layer_name: str):
+    """Every prim of a scene layer (`utilities`...), across all tiles: (prim, tile origin)."""
+    tiles_root = stage.GetPrimAtPath(grid.TILES_ROOT)
+    for t in (tiles_root.GetChildren() if tiles_root else []):
+        grp = t.GetChild(layer_name)
+        if grp:
+            origin = tile_origin_of_prim(grp)
+            for p in grp.GetChildren():
+                yield p, origin
 
 
 def read_scene(path: str | Path, geometry_only: bool = False) -> SceneData:
     """Compose `path` (a selection layer, or osm.usda itself) and read every active prim that has
-    a `city:asset` into a Shape; inactive prims (and their children) are skipped by USD itself.
-    Polygon and line prims are read in world coordinates (their Xform must stay identity: edit the
-    outline); a point's position is its Xform translation, so moving it in usdview works."""
+    a `city:asset` into a Shape (island meters); inactive prims (and their children) are skipped by USD itself.
+    Polygon and line prims store tile-local coordinates (their own Xform must stay identity: edit the
+    outline); a point's position is its composed Xform translation, so moving it in usdview works."""
     stage = Usd.Stage.Open(str(path))
     meta = osm_meta(stage)
     data = SceneData(tuple(meta["origin"]), int(meta.get("seed", 0)), meta.get("area", "area"), meta.get("bbox"))
@@ -234,20 +343,21 @@ def read_scene(path: str | Path, geometry_only: bool = False) -> SceneData:
             continue
         asset = a.Get()
         if asset == "boundary":
-            data.boundary = _ring(prim.GetAttribute("city:outline"))
+            data.boundary = _ring(prim.GetAttribute("city:outline"))  # island meters (/World/boundary)
             continue
         if asset not in types:
             print(f"warning: unknown asset type {asset!r} on {prim.GetPath()}, ignored")
             continue
         geometry = types[asset].geometry
+        origin = tile_origin_of_prim(prim)
         rings: list[list[tuple[float, float]]] = []
         if geometry == "polygon":
             attr = prim.GetAttribute("city:outline")
             if attr and attr.Get():
-                rings = [_ring(attr)]
+                rings = [_ring(attr, origin)]
                 hc, hp = prim.GetAttribute("city:holeCounts"), prim.GetAttribute("city:holes")
                 if hc and hp and hc.Get():
-                    flat, i = _ring(hp), 0
+                    flat, i = _ring(hp, origin), 0
                     for n in hc.Get():
                         rings.append(flat[i:i + n])
                         i += n
@@ -256,13 +366,13 @@ def read_scene(path: str | Path, geometry_only: bool = False) -> SceneData:
                 pts = UsdGeom.Mesh(m).GetPointsAttr().Get() if m else None
                 if not pts:
                     continue
-                rings = [[(float(p[0]), float(p[1])) for p in pts]]
+                rings = [[(float(p[0]) + origin[0], float(p[1]) + origin[1]) for p in pts]]
             if len(rings[0]) < 3:
                 continue
             kind = "polygon"
         elif geometry == "line":
             attr = prim.GetAttribute("city:centerline")
-            rings = [_ring(attr)] if attr and attr.Get() else []
+            rings = [_ring(attr, origin)] if attr and attr.Get() else []
             if not rings or len(rings[0]) < 2:
                 continue
             kind = "polyline"

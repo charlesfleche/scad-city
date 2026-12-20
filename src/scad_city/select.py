@@ -1,9 +1,11 @@
 """The selection layer `scenes/<area>/scene.usda` and `scad-city select`.
 
-The selection layer sublayers `./osm.usda` and only holds *opinions about it*:
+The selection layer sublayers `./osm.usda` (which sublayers one OSM layer per tile) and only holds
+*opinions about it*:
 
-    over "World" { over "residential" { over "way_123" (active = false) {} } }          deselected
-    over "rel_5182708" { custom int city:levels = 8 }                                       override
+    over "World" { over "tiles" { over "t_ep02_nm03" { over "residential" {
+        over "way_123" (active = false) {} } } } }                                           deselected
+    over "rel_5182708" { custom int city:levels = 8 }                                       override (same path)
     def Xform "boundary" { city:asset = "boundary", city:outline, mesh `guide` (guide) }  slab/clip
 
 Everything `select` authors goes through the layer's own specs, so opinions it does not own
@@ -22,7 +24,7 @@ import shapely.prepared
 from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 from shapely.geometry import LineString, Point, Polygon
 
-from . import guide, registry, usdio
+from . import grid, guide, registry, usdio
 from .geo import Projection
 
 POLYGON, MANUAL = "keep-polygon", "manual"
@@ -142,6 +144,27 @@ def _inside(shape, region: Polygon, prepared=None, grown=None) -> bool:
     if shape.asset == "service_drop":  # pole end and house end (house kept within the footprint tolerance)
         return grown.contains(line)
     return prepared.intersects(line)
+
+
+class OsmTiles:
+    """The per-tile OSM layers behind `osm.usda`, opened one by one (never composed into a stage)."""
+
+    def __init__(self, base: Sdf.Layer):
+        root = Path(base.realPath).parent
+        self.files = {Path(p).stem: str(root / p) for p in base.subLayerPaths}
+        self.layers: dict[str, Sdf.Layer | None] = {}
+
+    def layer_of(self, path) -> Sdf.Layer | None:
+        t = grid.tile_in_path(str(path))
+        if t not in self.files:
+            return None
+        if t not in self.layers:
+            self.layers[t] = Sdf.Layer.FindOrOpen(self.files[t])
+        return self.layers[t]
+
+    def attr(self, path: Sdf.Path, name: str):
+        lay = self.layer_of(path)
+        return lay.GetAttributeAtPath(path.AppendProperty(name)) if lay else None
 
 
 def _osm_layer(layer: Sdf.Layer) -> tuple[Sdf.Layer, dict]:
@@ -328,9 +351,10 @@ def write_view(out: Path, selection: Path, margin: float = 1.25):
     # (Sdf specs) and the colors in the OSM layer.
     sel = Sdf.Layer.FindOrOpen(str(selection))
     base, meta = _osm_layer(sel)
+    osm_tiles = OsmTiles(base)
     off = [s.path for r in sel.rootPrims for s in [r, *_iter_specs(r)]
            if "active" in s.ListInfoKeys() and s.active is False
-           and (base.GetAttributeAtPath(s.path.AppendProperty("city:asset"))
+           and (osm_tiles.attr(s.path, "city:asset")
                 or sel.GetAttributeAtPath(s.path.AppendProperty("city:asset")))]  # OSM prims or hand-added ones
     stage = u.new_stage(out)
     stage.SetEditTarget(stage.GetRootLayer())
@@ -368,7 +392,7 @@ def write_view(out: Path, selection: Path, margin: float = 1.25):
     with Sdf.ChangeBlock():
         for path in off:
             Sdf.CreatePrimInLayer(layer, path).active = True
-            attr = base.GetAttributeAtPath(path.AppendChild("guide").AppendProperty("primvars:displayColor"))
+            attr = osm_tiles.attr(path.AppendChild("guide"), "primvars:displayColor")
             if attr and attr.default:
                 g = Sdf.CreatePrimInLayer(layer, path.AppendChild("guide"))
                 a = Sdf.AttributeSpec(g, "primvars:displayColor", A.Color3fArray)

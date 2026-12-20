@@ -6,17 +6,21 @@ import math
 import pytest
 from pxr import Sdf, Usd, UsdGeom
 
-from scad_city import guide, registry, usdio
+from scad_city import grid, guide, registry, usdio
 from scad_city.geo import Projection
 
 LAT0, LON0 = 45.4805, -73.5595  # center of the test bbox
 BBOX = "45.4800,-73.5600,45.4810,-73.5590"
+TILE = grid.tile_name_of(*grid.projection().to_local(LAT0, LON0))  # the whole test area is inside one tile
+TP = f"/World/tiles/{TILE}"  # prim path of the tile
+ORIGIN = grid.origin_of_name(TILE)
+CENTER = tuple(c - o for c, o in zip(grid.projection().to_local(LAT0, LON0), ORIGIN))  # bbox center, tile-local
 
 
 def _tris(stage, path="/"):
     n = 0
     for p in Usd.PrimRange(stage.GetPrimAtPath(path), Usd.TraverseInstanceProxies()):
-        if p.IsA(UsdGeom.Mesh) and UsdGeom.Imageable(p).ComputePurpose() == "default":
+        if p.IsA(UsdGeom.Mesh) and UsdGeom.Imageable(p).ComputePurpose() in ("default", "render"):
             n += len(UsdGeom.Mesh(p).GetFaceVertexCountsAttr().Get())
     return n
 
@@ -59,7 +63,7 @@ def test_sheet_regen(cli, tmp_path):
 
 # ---- a tiny synthetic area -----------------------------------------------------------------
 def _ll(x, y):
-    """local meters (x east, y north of the bbox center) -> lat, lon"""
+    """meters (x east, y north of the bbox center) -> lat, lon"""
     return Projection(LAT0, LON0).to_latlon(x, y)
 
 
@@ -115,9 +119,13 @@ def test_fetch_writes_guide_layer(area):
     assert UsdGeom.GetStageUpAxis(stage) == "Z" and UsdGeom.GetStageMetersPerUnit(stage) == 1.0
     assert stage.GetDefaultPrim().GetPath() == "/World"
     meta = usdio.get_layer_meta(area / "scenes/unit/osm.usda")
-    assert meta["area"] == "unit" and meta["origin"] == pytest.approx([LAT0, LON0]) and len(meta["bbox"]) == 4
+    assert meta["area"] == "unit" and meta["origin"] == pytest.approx([grid.ORIGIN_LAT, grid.ORIGIN_LON])
+    assert len(meta["bbox"]) == 4 and (area / f"scenes/unit/osm/{TILE}.usdc").exists()  # one OSM layer per tile
+    tile = stage.GetPrimAtPath(TP)
+    assert Usd.ModelAPI(tile).GetKind() == "assembly"
+    assert tuple(tile.GetAttribute("xformOp:translate").Get()) == pytest.approx((*ORIGIN, 0))  # south-west corner
 
-    b = stage.GetPrimAtPath("/World/residential/way_1")
+    b = stage.GetPrimAtPath(f"{TP}/residential/way_1")
     assert b.GetAttribute("city:asset").Get() == "building_residential"
     assert b.GetAttribute("city:osmId").Get() == "way/1"
     assert b.GetAttribute("city:height").Get() == 11.0  # typed (double), only what OSM knows
@@ -128,12 +136,15 @@ def test_fetch_writes_guide_layer(area):
     assert len(mesh.GetFaceVertexCountsAttr().Get()) == 2  # a rectangle: two triangles
     assert mesh.GetDisplayColorPrimvar().Get()
 
-    road = stage.GetPrimAtPath("/World/roads/way_4")
+    # geometry is tile-local: the building (centered 15 m west of the bbox center) is at about CENTER - 24 m
+    cx = sum(p[0] for p in b.GetAttribute("city:outline").Get()) / 4
+    assert cx == pytest.approx(CENTER[0] - 24, abs=0.1) and 0 <= cx < grid.SIZE
+    road = stage.GetPrimAtPath(f"{TP}/roads/way_4")
     assert len(road.GetAttribute("city:centerline").Get()) == 2 and road.GetAttribute("city:highway").Get() == "residential"
-    tree = stage.GetPrimAtPath("/World/vegetation/node_10")
-    assert tuple(tree.GetAttribute("xformOp:translate").Get())[:2] == pytest.approx((-5, 0), abs=0.02)
+    tree = stage.GetPrimAtPath(f"{TP}/vegetation/node_10")
+    assert tuple(tree.GetAttribute("xformOp:translate").Get())[:2] == pytest.approx((CENTER[0] - 5, CENTER[1]), abs=0.02)
     # generated elements (lamps along the road, trees in the park) are prims too
-    gen = [p for p in stage.GetPrimAtPath("/World/street_furniture").GetChildren() if p.GetName().startswith("gen_")]
+    gen = [p for p in stage.GetPrimAtPath(f"{TP}/street_furniture").GetChildren() if p.GetName().startswith("gen_")]
     assert gen and gen[0].GetAttribute("city:asset").Get() == "street_lamp"
     assert gen[0].GetAttribute("city:osmId").Get().startswith("gen/")
 
@@ -147,11 +158,13 @@ def test_guide_polygon_holes(tmp_path):
     area = sum(abs((pts[b][0] - pts[a][0]) * (pts[c][1] - pts[a][1]) - (pts[c][0] - pts[a][0]) * (pts[b][1] - pts[a][1])) / 2
                for a, b, c in tris)
     assert area == pytest.approx(400 - 100)  # the hole is cut out
-    out = tmp_path / "osm.usda"
-    shape = Shape("polygon", [outer, hole], {"landuse": "park"}, "way/9", "ground")
-    guide.write_osm_layer(out, {"ground": [shape]}, {"origin": [45, -73], "bbox": [0, 0, 1, 1], "area": "t"})
-    back = guide.read_scene(out).shapes
+    shape = Shape("polygon", [[(x + 1970, y + 10) for x, y in outer], [(x + 1970, y + 10) for x, y in hole]],
+                  {"landuse": "park"}, "way/9", "ground")  # centroid in tile t_ep01_np00
+    guide.write_osm_layer(tmp_path, {"ground": [shape]}, {"origin": [45, -73], "bbox": [0, 0, 1, 1], "area": "t"})
+    back = guide.read_scene(tmp_path / "osm.usda").shapes
     assert len(back) == 1 and len(back[0].rings) == 2 and back[0].params == {"landuse": "park"}
+    assert back[0].prim.startswith("/World/tiles/t_ep01_np00/ground/")
+    assert back[0].rings[0][0] == pytest.approx((1970, 10), abs=1e-3)  # read back in island meters
 
 
 def test_select_keep_polygon(area, cli):
@@ -179,7 +192,7 @@ def test_select_preserves_manual_opinions_and_replaces_polygon(area, cli):
     stage = Usd.Stage.Open(str(sel))
     assert _active(stage, "way_2") and _active(stage, "way_3") and _active(stage, "node_12")  # now inside
     assert not _active(stage, "way_5")  # manual deactivation survived
-    assert stage.GetPrimAtPath("/World/residential/way_1").GetAttribute("city:height").Get() == 30.0
+    assert stage.GetPrimAtPath(f"{TP}/residential/way_1").GetAttribute("city:height").Get() == 30.0
     # the manual re-activation of way_2 is explicit, so a polygon that excludes it keeps it
     cli("select", "--area", "unit", "--keep-polygon", POLY)
     stage = Usd.Stage.Open(str(sel))
@@ -198,43 +211,52 @@ def planned(area, cli):
     return area, res
 
 
+def _items(root, area="unit", tile=TILE):
+    return json.loads((root / f"build/{area}/params/tiles/{tile}.json").read_text())
+
+
 def test_plan_reads_active_prims_and_writes_files(planned, cli):
     root, res = planned
     assert "tree=2" in res.output  # node_12 is outside
     assert "building_residential=1" in res.output  # way_1 only (way_2 is outside, way_3 straddles the edge)
     ninja = (root / "build/unit/scene.ninja").read_text()
     assert "build/unit/scene/scene.usda" in ninja and "sheets/tree.usda" in ninja
-    spec = json.loads((root / "build/unit/params/building_residential/way_1.json").read_text())
-    assert spec["params"]["height"] == 11.0 and spec["origin"]
-    layer = json.loads((root / "build/unit/params/layers/vegetation.json").read_text())
-    assert [i["path"] for i in layer["items"] if "node_10" in i["path"]] == ["/World/vegetation/node_10/render"]
+    assert f"build tile_{TILE}: phony build/unit/scene/tiles/{TILE}.usda" in ninja  # one target per tile
+    spec = json.loads((root / f"build/unit/params/building_residential/{TILE}/way_1.json").read_text())
+    assert spec["params"]["height"] == 11.0 and spec["origin"] and spec["tile"] == TILE
+    tile = _items(root)
+    assert [i["path"] for i in tile["items"] if "node_10" in i["path"]] == [f"{TP}/vegetation/node_10/render"]
+    house = next(i for i in tile["items"] if i["path"].endswith("way_1/render"))
+    assert house["position"][0] == pytest.approx(CENTER[0] - 24, abs=0.1)  # tile-local, not island meters
+    assert tile["proxy"]["buildings"] and tile["proxy"]["ground"]  # the tile proxy is planned with the tile
+    ground = json.loads((root / f"build/unit/params/ground/{TILE}/ground_{TILE}.json").read_text())
+    assert all(abs(x) < 2 * grid.SIZE for ring in ground["extent"] for x, y in ring)  # tile-local coordinates
     scene = json.loads((root / "build/unit/params/scene.json").read_text())
-    assert scene["selection"].endswith("scenes/unit/scene.usda")
+    assert scene["selection"].endswith("scenes/unit/scene.usda") and scene["tiles"] == [TILE]
     cli("plan", "scenes/unit/scene.usda", "--depfile", root / "dep.d")  # ninja learns about osm.usda here
     assert "scenes/unit/osm.usda" in (root / "dep.d").read_text()
 
 
 def test_plan_is_deterministic_and_incremental(planned, cli):
     root, _ = planned
-    f = root / "build/unit/params/layers/vegetation.json"
+    f = root / f"build/unit/params/tiles/{TILE}.json"
     before, mtime = f.read_text(), f.stat().st_mtime_ns
     cli("plan", "scenes/unit/scene.usda")
     assert f.read_text() == before and f.stat().st_mtime_ns == mtime  # untouched when unchanged
     # a parameter override reaches the spec of that building only
     cli("select", "--area", "unit", "--set", "way_1", "height=30")
     cli("plan", "scenes/unit/scene.usda")
-    spec = json.loads((root / "build/unit/params/building_residential/way_1.json").read_text())
+    spec = json.loads((root / f"build/unit/params/building_residential/{TILE}/way_1.json").read_text())
     assert spec["params"]["height"] == 30.0
 
 
 def _build_all(cli, root, area="unit"):
     b = root / f"build/{area}"
-    for spec in ("tree/tree", "building_residential/way_1"):
-        cli("asset", b / f"params/{spec}.json", "-o", b / f"assets/{spec.split('/')[0]}/{spec.split('/')[1]}.usda")
-    for lay in ("vegetation", "residential"):
-        cli("layer", b / f"params/layers/{lay}.json", "-o", b / f"scene/layers/{lay}.usda")
-    cli("scene", b / "params/scene.json", *[b / f"scene/layers/{l}.usda" for l in ("vegetation", "residential")],
-        "-o", b / "scene/scene.usda")
+    cli("asset", b / "params/tree/tree.json", "-o", b / "assets/tree/tree.usda")
+    cli("asset", b / f"params/building_residential/{TILE}/way_1.json", "-o", b / f"assets/building_residential/{TILE}/way_1.usda")
+    tile = b / f"scene/tiles/{TILE}.usda"
+    cli("tile", b / f"params/tiles/{TILE}.json", "-o", tile)
+    cli("scene", b / "params/scene.json", tile, "-o", b / "scene/scene.usda")
     return b / "scene/scene.usda"
 
 
@@ -244,31 +266,90 @@ def test_final_scene_composition(planned, cli):
     stage = Usd.Stage.Open(str(scene))
     layers = [l.identifier for l in stage.GetLayerStack()]
     subs = list(stage.GetRootLayer().subLayerPaths)
-    assert subs[-1].endswith("scenes/unit/scene.usda") and subs[0].endswith("layers/vegetation.usda")  # selection last = weakest
-    assert any(l.endswith("osm.usda") for l in layers)
+    assert subs[-1].endswith("scenes/unit/scene.usda") and subs[0].endswith(f"tiles/{TILE}.usda")  # selection last = weakest
+    assert any(l.endswith("osm.usda") for l in layers) and any(l.endswith(f"osm/{TILE}.usdc") for l in layers)
 
     # render geometry lives under the OSM prim; the OSM guide is still there but is a guide
-    b = stage.GetPrimAtPath("/World/residential/way_1")
-    assert _tris(stage, "/World/residential/way_1") > 0
+    b = stage.GetPrimAtPath(f"{TP}/residential/way_1")
+    assert _tris(stage, f"{TP}/residential/way_1") > 0
     render = b.GetChild("render")
-    assert render and UsdGeom.Imageable(render).ComputePurpose() == "default"
+    assert render and UsdGeom.Imageable(render).ComputePurpose() == "render"
     assert UsdGeom.Imageable(b.GetChild("guide")).ComputePurpose() == "guide"
-    assert usdio.triangle_counts(scene)["residential"] == _tris(stage, "/World/residential")  # proxies not counted
+    counts = usdio.triangle_counts(scene)
+    assert counts["residential"] == _tris(stage, f"{TP}/residential")  # proxies not counted
+    assert usdio.proxy_triangles(stage) > 0
 
     # deactivating in the selection layer (no re-plan) removes the render geometry
-    assert _tris(stage, "/World/vegetation/node_10") > 0
+    assert _tris(stage, f"{TP}/vegetation/node_10") > 0
     del stage
     cli("select", "--area", "unit", "--deactivate", "node_10")
     stage = Usd.Stage.Open(str(scene))
-    assert not stage.GetPrimAtPath("/World/vegetation/node_10").IsActive()
-    assert _tris(stage, "/World/vegetation/node_10") == 0
-    assert _tris(stage, "/World/vegetation/node_11") > 0
+    assert not stage.GetPrimAtPath(f"{TP}/vegetation/node_10").IsActive()
+    assert _tris(stage, f"{TP}/vegetation/node_10") == 0
+    assert _tris(stage, f"{TP}/vegetation/node_11") > 0
+
+
+def test_tile_hierarchy_browsable_without_payloads(planned, cli):
+    """LoadNone: the whole hierarchy (tile, layers, one prim per feature with its city: attributes and guide, the
+    tile proxy) is there; the geometry payloads load with stage.Load(tile)."""
+    root, _ = planned
+    scene = _build_all(cli, root)
+    stage = Usd.Stage.Open(str(scene), Usd.Stage.LoadNone)
+    tile = stage.GetPrimAtPath(TP)
+    assert tile and not tile.HasAuthoredPayloads()  # the tile is not a payload
+    house = stage.GetPrimAtPath(f"{TP}/residential/way_1")
+    assert house.GetAttribute("city:osmId").Get() == "way/1" and house.GetChild("guide")
+    assert stage.GetPrimAtPath(f"{TP}/proxy/buildings")  # proxy: outside every payload
+    assert _tris(stage, TP) == 0  # payloads not loaded: no render geometry
+    geo = stage.GetPrimAtPath(f"{TP}/residential/way_1/render/geo")
+    assert geo and geo.HasAuthoredPayloads() and not geo.IsLoaded()
+    stage.Load(TP)
+    assert geo.IsLoaded() and _tris(stage, f"{TP}/residential/way_1") > 0
+    # the layer prims are `render` purpose and point to the tile proxy with proxyPrim
+    r = UsdGeom.Imageable(stage.GetPrimAtPath(f"{TP}/residential/way_1/render"))
+    proxy_prim, host = r.ComputeProxyPrim()
+    assert proxy_prim.GetPath() == f"{TP}/proxy" and host.GetPath() == f"{TP}/residential"
+    assert UsdGeom.Imageable(stage.GetPrimAtPath(f"{TP}/proxy/buildings")).ComputePurpose() == "proxy"
+
+
+def test_tile_proxy_is_cheap_and_colored(planned, cli):
+    root, _ = planned
+    stage = Usd.Stage.Open(str(_build_all(cli, root)), Usd.Stage.LoadNone)
+    px = stage.GetPrimAtPath(f"{TP}/proxy")
+    meshes = {c.GetName(): UsdGeom.Mesh(c) for c in px.GetChildren()}
+    assert {"ground", "buildings", "green"} <= set(meshes)
+    b = meshes["buildings"]
+    assert len(b.GetFaceVertexCountsAttr().Get()) == usdio.proxy_triangles(stage) - sum(
+        len(m.GetFaceVertexCountsAttr().Get()) for n, m in meshes.items() if n != "buildings")
+    assert b.GetDisplayColorPrimvar().GetInterpolation() == "uniform"
+    assert len(b.GetDisplayColorPrimvar().Get()) == len(b.GetFaceVertexCountsAttr().Get())
+    # the footprint of way_1 (12 x 20 m, 11 m high) becomes a box: 4 walls x 2 + 2 roof triangles
+    zs = [p[2] for p in b.GetPointsAttr().Get()]
+    assert max(zs) == pytest.approx(11.0) and len(b.GetFaceVertexCountsAttr().Get()) == 10
+    assert not any(m.GetPrim().HasAuthoredPayloads() for m in meshes.values())
+
+
+def test_tile_assignment_by_centroid_and_local_coordinates():
+    from scad_city.assets.base import Shape
+
+    # a long road crossing the tile border at x = 1000 belongs to the tile of its centroid (x = 1100)
+    road = Shape("polyline", [[(900, 50), (1300, 50)]], {}, "way/1", "road")
+    assert guide.owner_tile(road) == grid.tile_name(1, 0)
+    # a polygon whose vertices are in two tiles goes to the one with its centroid
+    poly = Shape("polygon", [[(990, 10), (1030, 10), (1030, 30), (990, 30)]], {}, "way/2", "ground")
+    assert guide.owner_tile(poly) == grid.tile_name(1, 0)
+    pt = Shape("point", [[(-0.5, -0.5)]], {}, "node/3", "tree")
+    assert guide.owner_tile(pt) == grid.tile_name(-1, -1)
+    local = guide.localized(poly, *grid.origin_of_name(grid.tile_name(1, 0)))
+    assert local.rings[0][0] == (-10, 10)  # tile-local (may stick out of [0, 1000))
+    per = guide.by_tile({"road": [road], "tree": [pt]})
+    assert set(per) == {grid.tile_name(1, 0), grid.tile_name(-1, -1)}
 
 
 def test_variant_switch_changes_composed_geometry(planned, cli):
     root, _ = planned
     stage = Usd.Stage.Open(str(_build_all(cli, root)))
-    prim = stage.GetPrimAtPath("/World/vegetation/node_10/render")
+    prim = stage.GetPrimAtPath(f"{TP}/vegetation/node_10/render")
     assert prim.IsInstanceable()
     assert prim.GetParent().GetCustomDataByKey("scad_city:tags")["natural"] == "tree"
     vset = prim.GetVariantSets().GetVariantSet("variant")
@@ -278,10 +359,10 @@ def test_variant_switch_changes_composed_geometry(planned, cli):
     sizes = {}
     for v in names:
         vset.SetVariantSelection(v)
-        sizes[v] = _tris(stage, "/World/vegetation/node_10")
+        sizes[v] = _tris(stage, f"{TP}/vegetation/node_10")
         assert sizes[v] > 0
     assert len(set(sizes.values())) > 1, "variants should differ in geometry"
-    other = stage.GetPrimAtPath("/World/vegetation/node_11/render").GetVariantSets().GetVariantSet("variant")
+    other = stage.GetPrimAtPath(f"{TP}/vegetation/node_11/render").GetVariantSets().GetVariantSet("variant")
     before = other.GetVariantSelection()
     vset.SetVariantSelection(names[1])
     assert other.GetVariantSelection() == before  # switching affects only that prim
@@ -291,13 +372,12 @@ def test_variant_override_in_selection_layer(planned, cli):
     root, _ = planned
     cli("select", "--area", "unit", "--set", "node_10", "variant=conifer_tall")
     cli("plan", "scenes/unit/scene.usda")
-    layer = json.loads((root / "build/unit/params/layers/vegetation.json").read_text())
-    item = next(i for i in layer["items"] if i["path"].endswith("node_10/render"))
+    item = next(i for i in _items(root)["items"] if i["path"].endswith("node_10/render"))
     assert item["variant"] == "conifer_tall" and item["meta"]["variant_index"] == 7
 
 
 def test_render_purposes(monkeypatch, tmp_path):
-    """Guides (the flat OSM shapes) are not rendered unless `guides=True`."""
+    """The scene geometry is `render` purpose; guides (the flat OSM shapes) are drawn only with `guides=True`."""
     from scad_city import render as r
 
     (tmp_path / "bin").mkdir()
@@ -315,9 +395,9 @@ def test_render_purposes(monkeypatch, tmp_path):
 
     monkeypatch.setattr(r.subprocess, "run", fake_run)
     assert r.render("x.usda", str(tmp_path / "o.png"))
-    assert "--purposes" not in seen["cmd"]
+    assert seen["cmd"][seen["cmd"].index("--purposes") + 1] == "render"  # not proxy: it would double the render geometry
     assert r.render("x.usda", str(tmp_path / "o.png"), guides=True)
-    assert seen["cmd"][seen["cmd"].index("--purposes") + 1] == "guide"
+    assert seen["cmd"][seen["cmd"].index("--purposes") + 1] == "render,guide"
 
 
 def test_plan_has_selection_render_edge(planned):
@@ -331,8 +411,8 @@ def test_hand_added_prims_survive_polygon_and_pole_takes_its_spans(area, cli):
     from scad_city import select as sel_mod
 
     stage = Usd.Stage.Open(str(area / "scenes/unit/osm.usda"))
-    poles = [p for p in stage.GetPrimAtPath("/World/utilities").GetChildren() if p.GetAttribute("city:asset").Get() == "utility_pole"]
-    spans = [p for p in stage.GetPrimAtPath("/World/utilities").GetChildren() if p.GetAttribute("city:asset").Get() == "power_line"]
+    poles = [p for p in stage.GetPrimAtPath(f"{TP}/utilities").GetChildren() if p.GetAttribute("city:asset").Get() == "utility_pole"]
+    spans = [p for p in stage.GetPrimAtPath(f"{TP}/utilities").GetChildren() if p.GetAttribute("city:asset").Get() == "power_line"]
     assert len(poles) >= 3 and len(spans) >= 2
     first = spans[0].GetAttribute("city:pole_a").Get()
     # a hand-added silo far outside the polygon (x = 300 m) stays active
@@ -340,29 +420,30 @@ def test_hand_added_prims_survive_polygon_and_pole_takes_its_spans(area, cli):
     layer = Sdf.Layer.FindOrOpen(str(area / "scenes/unit/scene.usda"))
     from scad_city.assets.base import Shape
 
-    ring = [(300 + 4 * math.cos(i * math.pi / 6), 4 * math.sin(i * math.pi / 6)) for i in range(12)]
-    guide.write_shape(layer, Shape("polygon", [ring], {"height": 38.0}, "", "silo"), "/World/industrial", "my_silo", 0.16, "#b5b2aa", 1.0)
+    cx, cy = grid.projection().to_local(LAT0, LON0)
+    ring = [(cx + 300 + 4 * math.cos(i * math.pi / 6), cy + 4 * math.sin(i * math.pi / 6)) for i in range(12)]
+    guide.add_hand_shape(layer, Shape("polygon", [ring], {"height": 38.0}, "", "silo"), "my_silo")  # lands under its tile
     layer.Save()
     cli("select", "--area", "unit", "--keep-polygon", POLY)
     stage = Usd.Stage.Open(str(area / "scenes/unit/scene.usda"))
-    assert stage.GetPrimAtPath("/World/industrial/my_silo").IsActive()
+    assert stage.GetPrimAtPath(f"{TP}/industrial/my_silo").IsActive()
     # deactivating a pole deactivates the spans attached to it
     cli("select", "--area", "unit", "--deactivate", first)
     stage = Usd.Stage.Open(str(area / "scenes/unit/scene.usda"))
-    live = [p for p in stage.GetPrimAtPath("/World/utilities").GetChildren()
+    live = [p for p in stage.GetPrimAtPath(f"{TP}/utilities").GetChildren()
             if p.GetAttribute("city:asset").Get() == "power_line"]
     assert all(first not in (p.GetAttribute("city:pole_a").Get(), p.GetAttribute("city:pole_b").Get()) for p in live)
     # the review stage shows deactivated prims again (faded) with a top camera
     out = area / "view.usda"
     sel_mod.write_view(out, area / "scenes/unit/scene.usda")
     v = Usd.Stage.Open(str(out))
-    assert v.GetPrimAtPath("/World/utilities/" + first).IsActive()
+    assert v.GetPrimAtPath(f"{TP}/utilities/" + first).IsActive()
     assert v.GetPrimAtPath("/World/cameras/top")
     # a deactivated hand-added prim (defined in the selection layer) is shown again too
     cli("select", "--area", "unit", "--deactivate", "my_silo")
     out2 = area / "view2.usda"
     sel_mod.write_view(out2, area / "scenes/unit/scene.usda")
-    assert Usd.Stage.Open(str(out2)).GetPrimAtPath("/World/industrial/my_silo").IsActive()
+    assert Usd.Stage.Open(str(out2)).GetPrimAtPath(f"{TP}/industrial/my_silo").IsActive()
 
 
 # ---- download / import / analyze ------------------------------------------------------------
