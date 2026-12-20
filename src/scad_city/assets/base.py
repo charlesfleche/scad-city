@@ -85,6 +85,7 @@ class AssetType:
     variant_names: list[str] = []  # human-readable variant names, one per variant (USD variant set)
     guide_color: str | None = None  # displayColor of the flat guide polygons (hex); default grey
     guide_radius: float = 2.0  # radius (m) of the disc drawn for point proxies
+    on_water: bool = False  # True: instanced props that float (boats, ducks); `plan` keeps them inside water polygons
     sample_scale: float = 1.0  # size of the sample footprints used by contact sheets
     tolerance: float = 0.12  # tessellation tolerance (m) and angular tolerance (rad)
     angular: float = 0.55

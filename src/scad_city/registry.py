@@ -74,6 +74,8 @@ BUILTIN = [
     ("creatures", "Person"),
     ("creatures", "Squirrel"),
     ("creatures", "Cat"),
+    ("boats", "Boat"),
+    ("boats", "Duck"),
     # gardens (derived from residential land, see assets/garden.py)
     ("garden", "GardenGround"),
     ("garden", "Bush"),

@@ -106,7 +106,9 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
     else:
         floor = -SLAB
         pad = cell * 0.12
-        _slab(stage, gx0 - pad, gy0 - pad, gx1 + pad, gy1 + pad, cell, cols, rows, gx0, gy1)
+        wet = getattr(t, "on_water", False)  # boats, ducks: the slab top is the water surface
+        _slab(stage, gx0 - pad, gy0 - pad, gx1 + pad, gy1 + pad, cell, cols, rows, gx0, gy1,
+              ztop=-1.3 if wet else 0.0, wet=wet)
         radius = math.hypot(gx1 - gx0 + 2 * pad, gy1 - gy0 + 2 * pad) / 2 * 0.62
     UsdGeom.Scope.Define(stage, "/World/labels")
     for i, (label, mesh, meta) in enumerate(items):
@@ -126,10 +128,12 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
 SLAB = 1.2
 
 
-def _slab(stage, x0, y0, x1, y1, cell, cols, rows, gx0, gy1, ztop=0.0):
+def _slab(stage, x0, y0, x1, y1, cell, cols, rows, gx0, gy1, ztop=0.0, wet=False):
     """Small diorama slab: earthy sides, light top with a checkerboard of cell tiles."""
     soil, top = np.array(hex_color("#7a5a3c"), dtype=np.float32), hex_color("#e6dcc0")
     tiles = [("#efe6cc", "#e1d6b6"), ]
+    if wet:
+        top, tiles = hex_color("#1f7fae"), [("#2a92c8", "")]
     pts, tri, nrm, col = [], [], [], []
 
     def quad(p, n, c):

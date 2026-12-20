@@ -6,7 +6,7 @@ and life, the animated sun, other areas, the command table and the USD layout.
 Contents: [Selecting by hand](#selecting-by-hand-non-destructive) ·
 [Hand-added prims](#hand-added-prims-example-the-allez-up-silos) ·
 [Power lines and street furniture](#power-lines-and-street-furniture) · [More OSM objects](#more-osm-objects-props) ·
-[Life](#life-cars-trucks-people-squirrels-cats-not-in-openstreetmap) · [Animated sun](#animated-sun-sunrise-to-sunset) ·
+[Life](#life-cars-trucks-people-squirrels-cats-boats-ducks-not-in-openstreetmap) · [Animated sun](#animated-sun-sunrise-to-sunset) ·
 [Another area](#another-area) · [Commands](#commands) · [USD structure](#usd-structure)
 
 ## Selecting by hand (non-destructive)
@@ -80,7 +80,7 @@ Types found with `scad-city analyze`; every one has named variants (`scad-city a
 Not modelled: `highway=crossing` nodes (the road aggregate draws zebras from `footway=crossing` lines),
 `man_made=surveillance`, `railway=switch`, entrances, kerbs, routes, restrictions, boundaries.
 
-## Life: cars, trucks, people, squirrels, cats (not in OpenStreetMap)
+## Life: cars, trucks, people, squirrels, cats, boats, ducks (not in OpenStreetMap)
 
 `import` also invents these, deterministically (seeded), as ordinary prims of `osm.usda` (`gen_car_*`, ...), so you can
 deactivate any of them in the selection layer. All are instanced point types with **named variants** (colors / poses):
@@ -92,6 +92,13 @@ deactivate any of them in the selection layer. All are instanced point types wit
 | `person` (people) | walker_red_coat/teal_coat/mustard/grey_parka, jogger_orange, kid_yellow/blue, elder_with_cane, cyclist, dog_walker, sitting_blue/orange | sidewalks, park lawns, benches (sitting), bus stops, in front of houses |
 | `squirrel` (critters, x1.5) | grey/black x sitting, running, on_trunk | park lawns, tree trunks |
 | `cat` (critters) | tabby_sitting, black_sitting, ginger_loaf, tuxedo_walking, white_sitting, grey_sleeping | in front of houses (stoops), park lawns |
+| `boat` (boats) | kayak_red, kayak_yellow, canoe, pedal_boat (swan), small_motorboat, pleasure_cruiser (white, blue stripe, cabin), tour_boat | on water polygons (canal, basins), along the local axis of the water edge, >= 3 m from the quay walls, ~1 per 3,000 m2 of water; a third moored parallel to a quay; none near bridges (`assets/boats.py`: `AREA_PER_BOAT`) |
+| `duck` (critters, x2.2) | mallard_drake, mallard_hen, mallard_dabbling, white_duck, duckling | groups of 2-5, 2-7 m off the banks (`assets/boats.py`) |
+
+`boat` and `duck` declare `on_water = True` (an `AssetType` attribute): `plan.drop_in_water`, which skips instanced point props
+standing in active water polygons (unless on a road/bridge corridor), leaves such types alone. Their models are authored with the
+waterline at `water.WATER_LEVEL` (hulls reach ~0.12 m below it so they float instead of z-fighting with the foam / ripple slabs).
+`scad-city sheet` draws a water-level slab under `on_water` types.
 
 psc test block: ~580 cars, 14 trucks, ~230 people, ~40 squirrels, ~25 cats. Preview a type with `scad-city sheet car -n 24 --png x.png`.
 **Life above ground** is baked into the residential building mesh (`assets/building_residential.py`, `life()` / `roof_cat()`), not

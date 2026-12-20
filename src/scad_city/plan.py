@@ -57,7 +57,7 @@ def clip_aggregate(shapes: list[Shape], cull) -> list[Shape]:
 
 def drop_in_water(culled: dict[str, list[Shape]], types) -> int:
     """Point props (instanced types: trees, cars, people, lamps, OSM nodes...) standing in an active water
-    polygon are not built, unless they lie on an active road/path (a bridge deck). Done at plan time so
+    polygon are not built, unless they lie on an active road/path (a bridge deck) or their type declares `on_water` (boats, ducks). Done at plan time so
     it covers generated and OSM-tagged points alike and follows the selection. Returns how many were dropped."""
     wpolys = [Polygon(g.rings[0], g.rings[1:]).buffer(0) for g in culled.get("water", []) if g.kind == "polygon"]
     if not wpolys:
@@ -67,7 +67,7 @@ def drop_in_water(culled: dict[str, list[Shape]], types) -> int:
                             for r in culled.get("road", []) if r.kind == "polyline" and len(r.rings[0]) > 1] or [Polygon()])
     dropped = 0
     for name, t in types.items():
-        if t.kind != "instanced":
+        if t.kind != "instanced" or t.on_water:
             continue
         keep = [s for s in culled.get(name, [])
                 if s.kind != "point" or not water.contains(Point(*s.rings[0][0]))

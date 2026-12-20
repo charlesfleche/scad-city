@@ -154,3 +154,39 @@ def test_animated_scene_sublayers_sun_over_scene(tmp_path):
     assert d0[0] > 0.3 and d0[1] > 0.3 and d0[2] < 0.1  # north-east, at the horizon
     assert dn[1] < 0 and dn[2] > 0.85  # high in the south at noon
     assert UsdLux.DistantLight(st.GetPrimAtPath("/World/lights/sun")).GetColorAttr().Get(0)[2] < 0.3
+
+
+# ---- boats and ducks (on the water) -----------------------------------------------------------
+@pytest.mark.parametrize("name,lo,hi", [("boat", 100, 1500), ("duck", 60, 400)])
+def test_water_life_variants_within_budget(name, lo, hi):
+    t = registry.get(name)
+    assert t.on_water and len(t.get_variant_names()) >= 5
+    spec = sample_spec(t, 0)
+    for v in range(t.variant_count):
+        mesh = build_mesh(t, spec, v)
+        assert lo <= mesh.triangle_count <= hi, (name, t.get_variant_names()[v], mesh.triangle_count)
+        assert mesh.points[:, 2].min() < -1.3 < mesh.points[:, 2].max()  # hull below, rest above the waterline
+
+
+def test_boats_and_ducks_float_in_a_canal_and_survive_drop_in_water():
+    from scad_city.plan import drop_in_water
+
+    canal = Shape("polygon", [[(0, 0), (480, 0), (480, 40), (0, 40)]], {}, "way/50", "water")
+    road = Shape("polyline", [[(0, -30), (480, -30)]], {"highway": "residential", "width": 6.0}, "way/51", "road")
+    by = {n: [] for n in registry.all_types()}
+    by["water"].append(canal)
+    by["road"].append(road)
+    boats = registry.get("boat").generate(by, 0)
+    by["boat"] = boats
+    ducks = registry.get("duck").generate(by, 0)
+    by["duck"] = ducks
+    assert len(boats) >= 4 and len(ducks) >= 2
+    for s in boats + ducks:
+        x, y = s.rings[0][0]
+        assert 0 < x < 480 and 0 < y < 40
+    assert all(abs(s.rings[0][0][1] - 20) < 17 for s in boats)  # 3 m clear of the walls or moored just off a wall
+    again = {**by, "boat": [], "duck": []}  # a new dict = a new collision grid
+    assert [s.id for s in registry.get("boat").generate(again, 0)] == [s.id for s in boats]
+    by["tree"] = [Shape("point", [[(100, 20)]], {}, "node/9", "tree")]
+    assert drop_in_water(by, registry.all_types()) == 1
+    assert by["boat"] == boats and by["duck"] == ducks
