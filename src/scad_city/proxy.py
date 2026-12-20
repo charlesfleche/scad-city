@@ -65,30 +65,59 @@ class _Mesh:
         self.colors += [color] * len(tris)
 
 
+PROXY_STEP = 25.0  # m: longest edge of the proxy ground (the render ground is 10 m)
+TERRAIN_Z = {"ground": 0.0, "green": 0.6, "water": 1.2}  # on the terrain the flat layers need more room (coarse mesh)
+
+
+def _drape(pts, tris, terrain, ox, oy, dz):
+    """Split long edges and put the vertices on the terrain (+dz): the coarse heightfield of the proxy."""
+    import numpy as np
+
+    from .ground_ctx import refine
+
+    p, t = refine(np.array(pts, dtype=np.float64), np.array(tris, dtype=np.int64), PROXY_STEP)
+    p[:, 2] = terrain.height(p[:, 0] + ox, p[:, 1] + oy) + dz
+    return [tuple(map(float, q)) for q in p], [tuple(map(int, q)) for q in t]
+
+
 def build_meshes(spec: dict) -> dict[str, _Mesh]:
-    """{name: mesh} from a proxy spec: ground, water, green (flat) and buildings (boxes)."""
+    """{name: mesh} from a proxy spec: ground, water, green (flat, or on the terrain) and buildings (boxes)."""
+    from .terrain import Terrain
+
+    terrain = Terrain.load(spec["terrain"]) if spec.get("terrain") else None
+    ox, oy = spec.get("origin", (0.0, 0.0))
     out: dict[str, _Mesh] = {}
     m = out["ground"] = _Mesh()
     for ring in spec.get("ground", []):
         pts, tris = _tris([ring], Z["ground"])
+        if terrain is not None:
+            pts, tris = _drape(pts, tris, terrain, ox, oy, TERRAIN_Z["ground"])
         m.add(pts, tris, hex_color(GROUND_COLOR))
     m = out["water"] = _Mesh()
-    for rings in spec.get("water", []):
+    for w in spec.get("water", []):
+        rings, level = (w["rings"], w.get("level")) if isinstance(w, dict) else (w, None)
         pts, tris = _tris(rings, Z["water"])
+        if terrain is not None:  # flat at the level of the body
+            pts, tris = _drape(pts, tris, terrain, ox, oy, 0.0)
+            pts = [(x, y, float(level or 0.0) + TERRAIN_Z["water"]) for x, y, _ in pts]
         m.add(pts, tris, hex_color(WATER_COLOR))
     m = out["green"] = _Mesh()
     for g in spec.get("green", []):
         pts, tris = _tris(g["rings"], Z["green"])
+        if terrain is not None:
+            pts, tris = _drape(pts, tris, terrain, ox, oy, TERRAIN_Z["green"])
         m.add(pts, tris, hex_color(g["c"]))
     m = out["buildings"] = _Mesh()
     for b in spec.get("buildings", []):
         ring, h = _oriented([tuple(p) for p in b["ring"]]), float(b["h"])
         col = hex_color(b["c"])
+        z0, z1 = b.get("z", (0.0, 0.0))  # foot (lowest point of the outline) and floor (highest) on the terrain
+        top = z1 + h
         for i, (a, c) in enumerate(zip(ring, ring[1:] + ring[:1])):
             # outward-facing wall quad of a counter-clockwise ring (own vertices: flat shading)
-            m.add([(a[0], a[1], 0.0), (c[0], c[1], 0.0), (c[0], c[1], h), (a[0], a[1], h)], [(0, 1, 2), (0, 2, 3)],
+            m.add([(a[0], a[1], z0), (c[0], c[1], z0), (c[0], c[1], top), (a[0], a[1], top)], [(0, 1, 2), (0, 2, 3)],
                   tuple(v * 0.88 for v in col))
-        pts, tris = _tris([ring], h)
+        pts, tris = _tris([ring], top)
         m.add(pts, tris, col)
     return {k: v for k, v in out.items() if v.tris}
 

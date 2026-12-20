@@ -7,6 +7,7 @@ water, roads...) are clipped to each tile, and every tile gets its own assets, i
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -18,9 +19,9 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import nearest_points, unary_union
 
-from . import grid, guide, proxy, registry
+from . import grid, ground_ctx, guide, proxy, registry, terrain as terrain_mod
 from .assets.base import Shape
-from .assets.ground import GREEN, LANDUSE_COLORS
+from .assets.ground import CANAL_BED, GREEN, LANDUSE_COLORS
 from .geo import Projection
 from .util import make_rng, short_hash, slug, write_if_changed, write_json_if_changed
 
@@ -167,6 +168,7 @@ def _variant_index(forced, names: list[str], default: int) -> int:
 
 MARGIN = 40.0  # m: aggregate shapes are cut this far outside the tile (the builders clip at the exact edge)
 FALLBACK_HEIGHT = 7.0
+TERRACE = 14.0  # m: flat ground around a water body, at the level of its shore (terrain.npy)
 
 
 def area_tiles(cull) -> dict[str, list[Polygon]]:
@@ -275,6 +277,55 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
         print(f"skipped {n_wet} point props standing in water")
     water_index = Index([g for g in culled.get("water", []) if g.kind == "polygon"])
 
+    # terrain (build/dem/island.npy, `scad-city dem`): flat water bodies carved into it, saved next to scene.ninja
+    raw_dem = None
+    if terrain_mod.DEFAULT_PATH.exists():
+        raw_dem = terrain_mod.Terrain.load().crop(*cull.bounds, margin=600.0)  # this area only: small files, fast loads
+    else:
+        print(f"warning: {terrain_mod.DEFAULT_PATH} not found (run `scad-city dem`): the scene is built flat")
+    terr, tfile, raw_file, levels = None, None, None, {}
+    if raw_dem is not None:
+        near_area = cull.buffer(300)
+        bodies, terraces = [], []
+        for s in by_type.get("water", []):
+            if s.kind != "polygon":
+                continue
+            poly = Polygon(s.rings[0], s.rings[1:])
+            poly = poly if poly.is_valid else poly.buffer(0)
+            if poly.is_empty or not poly.intersects(near_area):
+                continue
+            lv = max(raw_dem.shore_level(g) for g in _polys(poly))
+            levels[s.id] = _r(lv)
+            # the basin, and a terrace around it at the level of the shore (the quay is then a uniform 1.3 m wall
+            # instead of a cliff on the uphill side of a lake)
+            terraces += [(g.buffer(TERRACE), lv) for g in _polys(poly)]
+            bodies += [(g, lv + CANAL_BED) for g in _polys(poly)]
+        terr = raw_dem.flatten_bodies(terraces + bodies)  # in this order: the basins are cut into the terraces
+        tfile = build / "terrain.npy"
+        terr.save(tfile)
+        raw_file = build / "terrain_raw.npy"  # before the water was flattened: bridge ends stand on the banks
+        raw_dem.save(raw_file)
+
+    def level_of(s: Shape) -> float:
+        return levels.get(re.sub(r"(#c\d+)+$", "", s.id), 0.0)
+
+    def water_level_at(x: float, y: float) -> float | None:
+        """Level of the water body containing the point (None on land)."""
+        pt = Point(x, y)
+        for i in water_index.near(pt):
+            if water_index.geoms[i].contains(pt):
+                return level_of(water_index.shapes[i])
+        return None
+
+    def ground_z(x: float, y: float, on_water: bool = False) -> float:
+        """Height of an instanced prop's anchor: the terrain, the water level for boats, above the bank on a bridge."""
+        if terr is None:
+            return 0.0
+        lv = water_level_at(x, y)
+        if lv is not None:
+            return lv if on_water else lv + 0.2
+        return float(terr.height(x, y)) + ground_ctx.LIFT  # the draped roads and paths sit LIFT above the terrain
+
     streets = street_union(by_type.get("road", []))  # active roads, also just outside the boundary
     edges: list[str] = []
     blds: list[dict] = []  # building footprints + heights for the automatic cameras
@@ -298,14 +349,14 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
         outs: list[str] = []
         vnames = t.get_variant_names()
 
-        def add_edge(rule, spec_path, key, nvar, tile=None):
+        def add_edge(rule, spec_path, key, nvar, tile=None, extra=""):
             d = tdir / tile if tile else tdir
             usda = d / f"{key}.usda"
             usdcs = [d / f"{key}.v{i}.usdc" for i in range(nvar)]
             outs.extend(str(p) for p in [usda, *usdcs])
             if tile:
                 tb[tile]["outs"].extend(str(p) for p in [usda, *usdcs])
-            edges.append(f"build {usda} {' '.join(map(str, usdcs))}: {rule} {spec_path} | {deps}\n"
+            edges.append(f"build {usda} {' '.join(map(str, usdcs))}: {rule} {spec_path} | {deps}{extra}\n"
                          f"  usda = {usda}\n")
 
         if t.kind == "aggregate":
@@ -331,7 +382,7 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                         if not sub:
                             continue
                     wat = ([] if name == "water" else
-                           [{"rings": _rings(_to_local(w, ox, oy).rings)} for w in
+                           [{"rings": _rings(_to_local(w, ox, oy).rings), "level": level_of(w)} for w in
                             clip_aggregate([water_index.shapes[i] for i in water_index.near(region)], region)])
                     key = f"{name}_{tile}" + (f"_{k}" if k else "")
                     rng = make_rng(seed, name, "aggregate", tile, k)
@@ -339,11 +390,15 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                             "tile": tile, "params": t.randomize({}, rng),
                             "extent": _rings([list(_local(piece, ox, oy).exterior.coords)[:-1]]),
                             "water": wat,
-                            "shapes": [{"kind": s.kind, "rings": _rings(_to_local(s, ox, oy).rings), "params": s.params,
+                            "shapes": [{"kind": s.kind, "rings": _rings(_to_local(s, ox, oy).rings),
+                                        "params": {**s.params, "level": level_of(s)} if name == "water" else s.params,
                                         "id": s.id} for s in sub]}
+                    if terr is not None:
+                        spec.update(terrain=str(tfile), raw_terrain=str(raw_file), tile_origin=[ox, oy])
                     sp = build / "params" / name / tile / f"{key}.json"
                     write_json_if_changed(sp, spec)
-                    add_edge("asset", sp, key, t.variant_count, tile)
+                    add_edge("asset", sp, key, t.variant_count, tile,
+                             f" {tfile} {raw_file}" if terr is not None else "")
                     tb[tile]["items"].append({"layer": t.layer, "path": f"{grid.tile_prim_path(tile)}/{t.layer}/render"
                                               + (f"_{k}" if k else ""),
                                               "asset": str(tdir / tile / f"{key}.usda"), "variant": vnames[0], "type": name})
@@ -368,10 +423,12 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                 p = t.randomize(sp_, rng)
                 vi = rng.randrange(t.variant_count)
                 vi = _variant_index(forced, vnames, vi)
-                # the OSM prim already sits at the point (its Xform translate): `render` only
-                # carries the placement params
+                # the OSM prim already sits at the point (its Xform translate): `render` carries the placement
+                # params and the height of the terrain under the anchor
+                gz = ground_z(*s.rings[0][0], on_water=t.on_water)
                 tb[tile]["items"].append({
                     "layer": t.layer, "path": f"{s.prim}/render", "asset": str(tdir / f"{name}.usda"),
+                    "position": [0, 0, _r(gz)] if gz else None,
                     "variant": vnames[vi], "angle": p.get("angle", 0.0), "scale": p.get("scale", 1.0),
                     "instanceable": True, "type": name,
                     "meta": {"id": s.id, "params": p, "variant_index": vi}})
@@ -396,6 +453,9 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                         if poly.geom_type != "Polygon":
                             continue
                     c = poly.centroid
+                    z0 = z1 = 0.0
+                    if terr is not None:  # the building stands at the highest point of its outline
+                        z0, z1 = terr.footprint_range(poly)
                     rel_poly = translate(poly, -c.x, -c.y)
                     rng = make_rng(seed, name, s.id)
                     sp_ = dict(s.params)
@@ -410,7 +470,8 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                         ring = proxy.box_footprint(_local(poly, ox, oy))
                         if ring:
                             tb[tile]["buildings"].append({"ring": ring, "h": round(float(params.get("height") or FALLBACK_HEIGHT), 1),
-                                                          "c": proxy.BUILDING_COLORS.get(name, proxy.DEFAULT_BUILDING_COLOR)})
+                                                          "c": proxy.BUILDING_COLORS.get(name, proxy.DEFAULT_BUILDING_COLOR),
+                                                          "z": [_r(z0 - 0.3), _r(z1)]})
                         fr = street_front(poly, streets)
                         if fr:
                             for k in ("front_pt", "side_pt"):
@@ -419,12 +480,14 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                             params.update(fr)
                     spec = {"type": name, "key": key, "kind": t.kind, "seed": seed, "tile": tile,
                             "variants": t.variant_count, "params": params, "origin": [_r(c.x), _r(c.y)]}
+                    if z1 - z0 > 0.3:  # a plinth reaches the lowest point of the outline
+                        spec["plinth"] = _r(z1 - z0 + 0.3)
                     sp = build / "params" / name / tile / f"{key}.json"
                     write_json_if_changed(sp, spec)
                     batches[(tile, int(short_hash(key, 6), 16) % nbatch)].append((str(sp), key, t.variant_count))
                     tb[tile]["items"].append({
                         "layer": t.layer, "path": f"{s.prim}/render", "asset": str(tdir / tile / f"{key}.usda"),
-                        "variant": vnames[vi], "position": [_r(c.x - ox), _r(c.y - oy), 0],
+                        "variant": vnames[vi], "position": [_r(c.x - ox), _r(c.y - oy), _r(z1 + (ground_ctx.LIFT if terr is not None else 0.0))],
                         "type": name, "meta": {"id": s.id, "osm_params": s.params, "variant_index": vi}})
             # one ninja edge per batch: python + build123d start-up dominates small assets
             for (tile, i), members in sorted(batches.items()):
@@ -449,11 +512,14 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
         region = unary_union(pieces)
         px = {"ground": [[(round(x, 2), round(y, 2)) for x, y in list(_local(g, ox, oy).exterior.coords)[:-1]] for g in pieces],
               "water": [], "green": [], "buildings": tb[tile]["buildings"]}
+        if terr is not None:
+            px.update(terrain=str(tfile), origin=[ox, oy])
         for i in water_index.near(region):
             for g in _polys(water_index.geoms[i].intersection(region)):
                 g = _local(g.simplify(1.0), ox, oy)
                 if not g.is_empty and g.geom_type == "Polygon" and g.area > 20:
-                    px["water"].append(_rings([list(g.exterior.coords)[:-1]] + [list(r.coords)[:-1] for r in g.interiors]))
+                    px["water"].append({"rings": _rings([list(g.exterior.coords)[:-1]] + [list(r.coords)[:-1] for r in g.interiors]),
+                                        "level": level_of(water_index.shapes[i])})
         for i in green_index.near(region):
             col = LANDUSE_COLORS.get(green_index.shapes[i].params.get("landuse"), LANDUSE_COLORS["default"])
             for g in _polys(green_index.geoms[i].intersection(region)):
@@ -466,7 +532,8 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
         lf = build / "scene" / "tiles" / f"{tile}.usda"
         layer_files.append(str(lf))
         tile_outs = tb[tile]["outs"] + [lib_outs[n] for n in sorted(tile_libs[tile])]
-        edges.append(f"build {lf}: tile {mp} | {core}" + (f" || {' '.join(tile_outs)}" if tile_outs else "") + "\n")
+        edges.append(f"build {lf}: tile {mp} | {core}" + (f" {tfile}" if terr is not None else "")
+                     + (f" || {' '.join(tile_outs)}" if tile_outs else "") + "\n")
         edges.append(f"build tile_{tile}: phony {lf}\n")
         tile_targets.append(f"tile_{tile}")
     civic_polys = sorted((Polygon(g.rings[0]) for g in culled.get("building_civic", [])), key=lambda p: -p.area)
@@ -476,16 +543,17 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     from .cameras import plan_cameras
     wpolys = [Polygon(g.rings[0], g.rings[1:]).buffer(0) for g in culled.get("water", []) if g.kind == "polygon"]
     cameras = plan_cameras(ext_poly, sorted(blds, key=lambda b: b["id"]),
-                           [w for w in wpolys if w.geom_type == "Polygon" and not w.is_empty])
+                           [w for w in wpolys if w.geom_type == "Polygon" and not w.is_empty], terrain=terr)
     sj = build / "params" / "scene.json"
     write_json_if_changed(sj, {"area": area, "seed": seed, "center": [_r(v) for v in center],
                                "radius": _r(radius), "rect": rect, "focus": focus, "cameras": cameras,
-                               "tiles": list(tile_pieces), "selection": str(scene_path)})
+                               "tiles": list(tile_pieces), "selection": str(scene_path),
+                               "terrain": str(tfile) if terr is not None else None})
     scene = build / "scene" / "scene.usda"
     asset_deps = " ".join(f"assets_{n}" for n in phonies)
     # the scene and its renders also depend on the selection layer and the OSM layer files
     src = " ".join(_rel(f) for f in data.layer_files)
-    edges.append(f"build {scene}: scene {sj} {' '.join(layer_files)} | {core} {src}\n")
+    edges.append(f"build {scene}: scene {sj} {' '.join(layer_files)} | {core} {src}" + (f" {tfile}" if terr is not None else "") + "\n")
     for n, outs in phonies.items():
         edges.append(f"build assets_{n}: phony {' '.join(outs)}\n")
     edges.append(f"build tiles: phony {' '.join(tile_targets)}\n")
@@ -582,5 +650,6 @@ rule stats
         pkg = Path(__file__).parent
         files = sorted(str(p.relative_to(Path.cwd())) if p.is_relative_to(Path.cwd()) else str(p)
                        for p in pkg.rglob("*.py"))
-        write_if_changed(depfile, f"{out_ninja}: " + " ".join(_rel(f) for f in data.layer_files) + " " + " ".join(files) + "\n")
+        dem = f" {terrain_mod.DEFAULT_PATH}" if terr is not None else ""
+        write_if_changed(depfile, f"{out_ninja}: " + " ".join(_rel(f) for f in data.layer_files) + " " + " ".join(files) + dem + "\n")
     return counts

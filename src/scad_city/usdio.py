@@ -277,7 +277,7 @@ def add_camera(stage: Usd.Stage, path: str, center, radius: float, elevation=50.
     el, az = math.radians(elevation), math.radians(azimuth)
     # camera looks down its -Z; rotate X by (90 - el) to tilt down, then Z by azimuth
     pos = Gf.Vec3d(center[0] + dist * math.cos(el) * math.sin(az),
-                   center[1] - dist * math.cos(el) * math.cos(az), dist * math.sin(el))
+                   center[1] - dist * math.cos(el) * math.cos(az), (center[2] if len(center) > 2 else 0.0) + dist * math.sin(el))
     xf = UsdGeom.Xformable(cam)
     xf.AddTranslateOp().Set(pos)
     xf.AddRotateZOp().Set(az * 180 / math.pi)
@@ -339,10 +339,12 @@ def _fit_radius(a: float, b: float, focal: float, aspect: float = 16 / 9) -> flo
     return 1.06 * max(b, a * math.sin(fov_v / 2) / math.sin(fov_h / 2))
 
 
-def add_cameras(stage: Usd.Stage, center, radius: float, focus=None, rect=None, street=None, cams=None):
+def add_cameras(stage: Usd.Stage, center, radius: float, focus=None, rect=None, street=None, cams=None, ground=None):
     """`iso`: 3/4 diorama view (50 deg down, long lens, from the south-west); `top`: map view.
     `cams` ({name: spec} from `cameras.plan_cameras`) replaces the framing of those and adds the beauty cameras."""
     UsdGeom.Scope.Define(stage, "/World/cameras")
+    g = ground or (lambda x, y: 0.0)  # terrain height under a point (local meters)
+    center = (center[0], center[1], g(center[0], center[1]))
     for name, spec in (cams or {}).items():
         add_camera_spec(stage, f"/World/cameras/{name}", spec)
     if cams and "iso" in cams:
@@ -357,14 +359,14 @@ def add_cameras(stage: Usd.Stage, center, radius: float, focus=None, rect=None, 
         add_camera(stage, "/World/cameras/iso", center, radius, elevation=48, azimuth=-12, focal=85)
         add_camera(stage, "/World/cameras/top", center, radius * 1.15, elevation=89.9, azimuth=0, aspect=16 / 9)
     if focus:  # `close`: ~100 m from the point of interest (churches/park), 35 deg down
-        add_camera(stage, "/World/cameras/close", (focus[0], focus[1], 0), 26.0, elevation=36, azimuth=-15, focal=50)
+        add_camera(stage, "/World/cameras/close", (focus[0], focus[1], g(focus[0], focus[1])), 26.0, elevation=36, azimuth=-15, focal=50)
     if street:  # `close_street`: eye level-ish view across a street with poles and wires: (x, y, azimuth)
-        add_camera(stage, "/World/cameras/close_street", (street[0], street[1], 3.0), 14.0, elevation=13,
+        add_camera(stage, "/World/cameras/close_street", (street[0], street[1], g(street[0], street[1])), 14.0, elevation=13,
                    azimuth=street[2], focal=40)
 
 
 def write_scene(path: str | Path, layer_paths: list[str], selection: str | Path, center, radius: float,
-                meta: dict, focus=None, rect=None, street=None, cams=None):
+                meta: dict, focus=None, rect=None, street=None, cams=None, ground=None):
     """Scene root: sublayers (generated layers, then the selection layer, which in turn sublayers
     osm.usda), cameras, lights. Only this root layer is strongest, so cameras etc. live here."""
     stage = new_stage(path)
@@ -373,7 +375,7 @@ def write_scene(path: str | Path, layer_paths: list[str], selection: str | Path,
     root = stage.GetRootLayer()
     for lp in [*layer_paths, selection]:  # first = strongest
         root.subLayerPaths.append(rel(path, lp))
-    add_cameras(stage, center, radius, focus, rect, street, cams)
+    add_cameras(stage, center, radius, focus, rect, street, cams, ground)
     add_lights(stage)
     add_backdrop(stage, center, radius, -8.0 - 0.02)
     set_layer_meta(stage, meta)

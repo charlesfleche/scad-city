@@ -66,8 +66,17 @@ def _spec(eye, target, focal, pts=None):
             "focal": round(float(focal), 1), "near": round(near, 2), "far": far}
 
 
-def _ring_pts(poly: Polygon, z: float):
-    return [(x, y, z) for x, y in list(poly.exterior.coords)[:-1]]
+_TERRAIN = None  # set by plan_cameras: the terrain the scene stands on (None: flat, z = 0)
+
+
+def _g(x, y) -> float:
+    """Terrain height under a point."""
+    return float(_TERRAIN.height(x, y)) if _TERRAIN is not None else 0.0
+
+
+def _ring_pts(poly: Polygon, z: float, absolute: bool = False):
+    """Ring vertices at z above the terrain (`absolute`: at z)."""
+    return [(x, y, z + (0.0 if absolute else _g(x, y))) for x, y in list(poly.exterior.coords)[:-1]]
 
 
 def _angle_axis(poly: Polygon) -> float:
@@ -103,7 +112,9 @@ def _blocked(blds, tree, eye, target, skip=()) -> int:
         if inter.is_empty:
             continue
         t = line.project(inter.centroid) / max(line.length, 1e-6)
-        if b["height"] > eye[2] + (target[2] - eye[2]) * t:
+        if "_z" not in b:
+            b["_z"] = _g(*b["poly"].centroid.coords[0])  # base of the building on the terrain
+        if b["_z"] + b["height"] > eye[2] + (target[2] - eye[2]) * t:
             n += 1
     return n
 
@@ -117,8 +128,11 @@ def _angdiff(a, b):
     return abs((a - b + 180) % 360 - 180)
 
 
-def plan_cameras(boundary: Polygon, blds: list[dict], water: list[Polygon]) -> dict:
-    """`blds`: dicts {id, type, poly, height}; `water`: shapely polygons. Returns {name: spec}."""
+def plan_cameras(boundary: Polygon, blds: list[dict], water: list[Polygon], terrain=None) -> dict:
+    """`blds`: dicts {id, type, poly, height}; `water`: shapely polygons; `terrain`: a `terrain.Terrain` (cameras
+    aim at the ground, not at z = 0). Returns {name: spec}."""
+    global _TERRAIN
+    _TERRAIN = terrain
     cams = {}
     bpoly = boundary.convex_hull if not boundary.is_valid else boundary
     mrr = bpoly.minimum_rotated_rectangle
@@ -128,7 +142,7 @@ def plan_cameras(boundary: Polygon, blds: list[dict], water: list[Polygon]) -> d
     s1, s2 = math.dist(m[0], m[1]), math.dist(m[1], m[2])
     elongated = max(s1, s2) > 1.3 * min(s1, s2)
     az = _az_for_axis(_angle_axis(bpoly)) if elongated else -12.0
-    pts = np.array(_ring_pts(bpoly, 0.0) + _ring_pts(bpoly, SLAB_Z) + _building_points(blds, bpoly))
+    pts = np.array(_ring_pts(bpoly, 0.0) + _ring_pts(bpoly, SLAB_Z, True) + _building_points(blds, bpoly))
     for name, el, focal, fill in (("iso", 44.0, 65.0, 0.93), ("top", 89.9, 60.0, 0.95)):
         eye, tgt = fit_view(pts, az if name == "iso" or elongated else 0.0, el, focal, fill)
         cams[name] = _spec(eye, tgt, focal, pts)  # overview/map: far away, depth precision matters
@@ -178,7 +192,7 @@ def _canal(bpoly, blds, tree, water):
                 x, y = hc.x + dist * math.cos(a), hc.y + dist * math.sin(a)
                 if not bpoly.buffer(-20).contains(Point(x, y)) or _inside_building(tree, blds, x, y, 25.0):
                     continue
-                s = -_blocked(blds, tree, (x, y, EYE_Z), (hc.x, hc.y, hh * 0.3), skip=(hero["id"],)) - abs(dist - (lo + hi) / 2) / 400
+                s = -_blocked(blds, tree, (x, y, _g(x, y) + EYE_Z), (hc.x, hc.y, _g(hc.x, hc.y) + hh * 0.3), skip=(hero["id"],)) - abs(dist - (lo + hi) / 2) / 400
                 if s > best_s:
                     best, best_s = (x, y, math.atan2(hc.y - y, hc.x - x)), s
         if best is None:
@@ -205,8 +219,8 @@ def _canal(bpoly, blds, tree, water):
             if not 70.0 <= dist <= 450.0:
                 continue
             bear = math.atan2(hc.y - y, hc.x - x)
-            eye = (x, y, EYE_Z)
-            blk = _blocked(blds, tree, eye, (hc.x, hc.y, hh * 0.6), skip=(hero["id"],))
+            eye = (x, y, _g(x, y) + EYE_Z)
+            blk = _blocked(blds, tree, eye, (hc.x, hc.y, _g(hc.x, hc.y) + hh * 0.6), skip=(hero["id"],))
             for aim in [math.radians(10.0 * k) for k in range(36)] + [bear - 0.35 * hfov, bear + 0.35 * hfov]:
                 off = (bear - aim + math.pi) % (2 * math.pi) - math.pi
                 if abs(off) > 0.62 * hfov or abs(off) < 0.12 * hfov:  # hero on one side, well inside the frame
@@ -251,7 +265,7 @@ def _canal_pose(eye, aim, pts, focal):
 
 
 def _canal_spec(x, y, aim, hero, hc, focal):
-    eye = np.array([x, y, EYE_Z])
+    eye = np.array([x, y, _g(x, y) + EYE_Z])
     pts = np.array(_ring_pts(hero["poly"], 0.0) + _ring_pts(hero["poly"], hero["height"]))
     focal, fwd = _canal_pose(eye, aim, pts, focal)
     focal = min(max(focal, 22.0), 40.0)
@@ -283,7 +297,7 @@ def _landmark(bpoly, blds, tree):
     for k in range(16):
         a = -180 + 22.5 * k
         eye, tgt = fit_view(pts, a, 27.0, 50.0, 0.78)
-        s = (-1.0 * _angdiff(a, -45) / 90 - 0.7 * _blocked(blds, tree, eye, (cc.x, cc.y, h * 0.5), skip=(c["id"],))
+        s = (-1.0 * _angdiff(a, -45) / 90 - 0.7 * _blocked(blds, tree, eye, (cc.x, cc.y, _g(cc.x, cc.y) + h * 0.5), skip=(c["id"],))
              - (4 if _inside_building(tree, blds, eye[0], eye[1]) else 0)
              - (1.0 if not bpoly.buffer(30).contains(Point(eye[0], eye[1])) else 0))
         if s > best_s + 1e-9:
@@ -322,7 +336,7 @@ def _block(bpoly, blds, tree):
     for k in range(4):  # look along a street or across it, whichever side is open (sun side preferred)
         az = ((th + 90 * k + 180) % 360) - 180
         eye, tgt = fit_view(pts, az, 38.0, 60.0, 0.88)
-        s = (-_blocked(blds, tree, eye, (c.x, c.y, 5.0)) - _angdiff(az, -45) / 180
+        s = (-_blocked(blds, tree, eye, (c.x, c.y, _g(c.x, c.y) + 5.0)) - _angdiff(az, -45) / 180
              - (4 if _inside_building(tree, blds, eye[0], eye[1]) else 0))
         if s > pick_s + 1e-9:
             pick, pick_s = (eye, tgt), s
