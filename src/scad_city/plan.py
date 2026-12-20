@@ -55,6 +55,28 @@ def clip_aggregate(shapes: list[Shape], cull) -> list[Shape]:
     return out
 
 
+def drop_in_water(culled: dict[str, list[Shape]], types) -> int:
+    """Point props (instanced types: trees, cars, people, lamps, OSM nodes...) standing in an active water
+    polygon are not built, unless they lie on an active road/path (a bridge deck). Done at plan time so
+    it covers generated and OSM-tagged points alike and follows the selection. Returns how many were dropped."""
+    wpolys = [Polygon(g.rings[0], g.rings[1:]).buffer(0) for g in culled.get("water", []) if g.kind == "polygon"]
+    if not wpolys:
+        return 0
+    water = unary_union(wpolys)
+    corridor = unary_union([LineString(r.rings[0]).buffer(float(r.params.get("width", 7)) / 2 + 2.4)
+                            for r in culled.get("road", []) if r.kind == "polyline" and len(r.rings[0]) > 1] or [Polygon()])
+    dropped = 0
+    for name, t in types.items():
+        if t.kind != "instanced":
+            continue
+        keep = [s for s in culled.get(name, [])
+                if s.kind != "point" or not water.contains(Point(*s.rings[0][0]))
+                or corridor.contains(Point(*s.rings[0][0]))]
+        dropped += len(culled.get(name, [])) - len(keep)
+        culled[name] = keep
+    return dropped
+
+
 def _rel(f: str) -> str:
     p = Path(f).resolve()
     return str(p.relative_to(Path.cwd())) if p.is_relative_to(Path.cwd()) else str(p)
@@ -177,6 +199,9 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                                   and LineString(r.rings[0]).intersection(parkings).length
                                   > 0.6 * LineString(r.rings[0]).length)]
     water = [{"rings": _rings(s.rings)} for s in culled.get("water", [])]
+    n_wet = drop_in_water(culled, types)
+    if n_wet:
+        print(f"skipped {n_wet} point props standing in water")
 
     streets = street_union(by_type.get("road", []))  # active roads, also just outside the boundary
     edges: list[str] = []

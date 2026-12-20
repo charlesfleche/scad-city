@@ -49,7 +49,8 @@ No 3D asset is committed. Everything under `build/` is generated.
    intersect (then clipped at plan time). `/World/boundary` (guide outline + `city:outline`) is the diorama slab
    and the clip polygon of aggregates; without it the downloaded bbox is used.
 3. **plan** composes the selection layer and builds from the active prims with a known `city:asset`.
-   A `city:variant` attribute forces a variant. Polygon/line prims are read in world coordinates
+   Point props (instanced types) inside an active water polygon are skipped, unless they lie on an active
+   road/path corridor (bridge decks); see `drop_in_water`. A `city:variant` attribute forces a variant. Polygon/line prims are read in world coordinates
    (keep their Xform identity); a point's position is its Xform translate.
 4. **Final scene** `build/<area>/scene/scene.usda` sublayers the generated layers (strongest) then the
    selection layer (relative path, which pulls osm in): OSM prims stay (inactive stay inactive, so
