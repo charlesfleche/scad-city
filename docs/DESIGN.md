@@ -9,7 +9,8 @@ Target budget: the test block must fit a Nintendo Switch 2: up to ~2M triangles 
 ## Pipeline
 
 ```
-scad-city fetch  ──► build/osm/<area>.json        (Overpass cache, not committed)
+scad-city download ─► build/osm/<area>.json       (raw Overpass cache of the whole bbox + <area>.meta.json, not committed)
+scad-city import ──► (builds from that cache; downloads it first if missing)
                  └─► scenes/<area>/osm.usda[c]    (COMMITTED: flat "guide" polygons of every element)
 scad-city select ──► scenes/<area>/scene.usda     (COMMITTED source of truth: sublayers osm, active=false overs,
                                                    param overrides, /World/boundary; hand-editable)
@@ -29,8 +30,8 @@ No 3D asset is committed. Everything under `build/` is generated.
 
 ### Non-destructive USD workflow
 
-1. **OSM layer** (`osm.usda`, or `osm.usdc` above 20 MB): produced by `fetch`, never edited by hand
-   (re-fetching rewrites it, keeping origin and seed). One prim per element under `/World/<layer>/<name>`
+1. **OSM layer** (`osm.usda`, or `osm.usdc` above 20 MB): produced by `import`, never edited by hand
+   (re-importing rewrites it, keeping origin and seed). One prim per element under `/World/<layer>/<name>`
    (`way_123`, `node_45`, `rel_9`; invented ones `gen_<asset>_<hash>`): an Xform with `city:asset`,
    `city:osmId`, `city:<param>` (typed per `Param`, only what OSM knows), `city:outline`/`city:holes`
    (polygons) or `city:centerline` (lines), OSM tags in `customData["scad_city"]["tags"]`, and a
@@ -46,7 +47,7 @@ No 3D asset is committed. Everything under `build/` is generated.
    manual `--deactivate/--activate` are `selectedBy = "manual"` and win over the polygon.
    Keep rules: footprints fully inside (0.3 m), points by position, lines/landuse/water if they
    intersect (then clipped at plan time). `/World/boundary` (guide outline + `city:outline`) is the diorama slab
-   and the clip polygon of aggregates; without it the fetch bbox is used.
+   and the clip polygon of aggregates; without it the downloaded bbox is used.
 3. **plan** composes the selection layer and builds from the active prims with a known `city:asset`.
    A `city:variant` attribute forces a variant. Polygon/line prims are read in world coordinates
    (keep their Xform identity); a point's position is its Xform translate.
@@ -85,7 +86,7 @@ class AssetType:
     def osm_params(self, tags: dict) -> dict   # params OSM knows (written as city:<name>), from tags
     def to_guide(self, el, osm, proj) -> list[Shape]   # default: geometry + osm_params()
     def guide_color / shape_color(shape)       # displayColor of the flat guide
-    def generate(self, shapes_by_asset, seed) -> list[Shape]  # optional invented shapes (at fetch time)
+    def generate(self, shapes_by_asset, seed) -> list[Shape]  # optional invented shapes (at import time)
     def randomize(self, osm_params: dict, rng: random.Random) -> dict  # full params
     def build(self, params: dict, variant: int, rng) -> list[Part]     # footprint/instanced
     def build_aggregate(self, shapes, params, variant, rng, extent, water) -> list[Part]
@@ -158,7 +159,7 @@ against the higher-priority ones with shapely, paths against cycleways, aisles /
 
 ## Utilities
 
-`utility_pole` (instanced) and `power_line` (aggregate) share the layer `utilities`. `fetch` generates poles
+`utility_pole` (instanced) and `power_line` (aggregate) share the layer `utilities`. `import` generates poles
 along streets/alleys with `run` (the road) and `idx` (order); `power_line.generate` joins consecutive poles into
 span prims whose polyline holds the two pole positions and `angle_a/angle_b` (crossarm axes); the wires are
 rebuilt from the constants `WIRES` (attachment points) and `POLE_H` in `assets/utilities.py`.

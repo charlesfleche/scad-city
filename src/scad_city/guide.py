@@ -209,7 +209,7 @@ def osm_meta(stage: Usd.Stage) -> dict:
         meta = usdio._from_usd(layer.customLayerData.get(usdio.META_KEY, {}))
         if "origin" in meta and "bbox" in meta:
             return meta
-    raise ValueError("no OSM layer (customLayerData scad_city.origin) in the sublayers: run `scad-city fetch`")
+    raise ValueError("no OSM layer (customLayerData scad_city.origin) in the sublayers: run `scad-city import`")
 
 
 def _ring(attr) -> list[tuple[float, float]]:

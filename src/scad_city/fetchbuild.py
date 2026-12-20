@@ -1,4 +1,4 @@
-"""OSM data -> `scenes/<area>/osm.usda` (the `scad-city fetch` command)."""
+"""OSM data -> `scenes/<area>/osm.usda` (the `scad-city import` command)."""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def build_osm_layer(osm_data: dict, folder: str | Path, area: str, seed: int | N
     out = folder / "osm.usda"
     osm = OsmData(osm_data)
     if osm.bbox is None:
-        raise ValueError("OSM json has no bbox (re-run `scad-city fetch`)")
+        raise ValueError("OSM json has no bbox (re-run `scad-city import`)")
     south, west, north, east = osm.bbox
     old = previous_meta(folder)
     lat0, lon0 = old.get("origin") or ((south + north) / 2, (west + east) / 2)

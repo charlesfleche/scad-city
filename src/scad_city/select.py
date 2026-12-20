@@ -46,7 +46,7 @@ def _stage(path: Path) -> Usd.Stage:
 
         osm = existing_osm_layer(path.parent)
         if osm is None:
-            raise ValueError(f"{path.parent}/osm.usda not found: run `scad-city fetch --area {path.parent.name} ...` first")
+            raise ValueError(f"{path.parent}/osm.usda not found: run `scad-city import --area {path.parent.name} --bbox ...` first")
         stage = Usd.Stage.CreateNew(str(path))
         UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
         UsdGeom.SetStageMetersPerUnit(stage, 1.0)

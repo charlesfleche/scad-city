@@ -5,8 +5,11 @@ Procedural 3D city blocks from OpenStreetMap, assembled as an OpenUSD scene
 Writing your own asset types: `docs/ADDING_AN_ASSET_TYPE.md`.
 
 ```
-scad-city fetch   -> scenes/<area>/osm.usda      (flat "guide" polygons of every OSM element; committed)
-                     build/osm/<area>.json       (Overpass cache, not committed)
+scad-city download -> build/osm/<area>.json      (raw OSM data, everything in the bbox; not committed)
+                      build/osm/<area>.meta.json (bbox, time, endpoint, query, counts)
+scad-city analyze  -> report of the OSM objects no asset type handles yet (optional)
+scad-city import   -> scenes/<area>/osm.usda     (flat "guide" polygons of every OSM element; committed;
+                                                  downloads first if there is no cache)
 scad-city select  -> scenes/<area>/scene.usda    (selection layer: sublayers osm.usda, deactivates what
                                                   you do not want, overrides params; committed)
 uvx ninja         -> build/psc/scene/scene.usda  (+ contact sheets and renders)
@@ -22,9 +25,10 @@ with `usdrecord`: set `usd_root = "/path/to/OpenUSD"` in `.scad-city.local.toml`
 or `SCAD_CITY_USD_ROOT`. Without it, rendering is skipped with a warning.
 
 ```sh
-# 1. Fetch OSM data (Overpass) for a bounding box (south,west,north,east): writes scenes/psc/osm.usda.
-#    (`--offline` rebuilds osm.usda from the cache build/osm/psc.json, no network.)
-uv run scad-city fetch --area psc --bbox 45.4812,-73.5695,45.4888,-73.5555
+# 1. Download the OSM data (Overpass) of a bounding box (south,west,north,east) into build/osm/psc.json
+#    (cached: nothing is downloaded again unless --force), then build scenes/psc/osm.usda from it.
+uv run scad-city download --area psc --bbox 45.4812,-73.5695,45.4888,-73.5555
+uv run scad-city import --area psc      # (`import --bbox ...` alone also downloads when there is no cache)
 
 # 2. Select what to build: everything outside the polygon is deactivated (written to scenes/psc/scene.usda)
 uv run scad-city select --area psc \
@@ -67,7 +71,7 @@ or deactivate prims in usdview and save the edit target (the selection layer). H
 too: an `Xform` with `custom token city:asset = "tree"` and a translate (points), or a `city:outline` /
 child `guide` mesh for polygons. Then `uvx ninja`: only what changed is rebuilt. `--keep-polygon`
 also writes `/World/boundary`, the polygon the diorama slab follows and the roads, ground, water and
-railway are clipped to. Re-running `fetch` only rewrites `osm.usda`; your selection layer stays.
+railway are clipped to. Re-running `import` only rewrites `osm.usda`; your selection layer stays.
 
 Tests (offline, a few seconds): `uv run pytest`.
 
@@ -77,12 +81,12 @@ The Allez Up climbing silos are not in OpenStreetMap, so they live in the select
 prims (`scenes/psc/scene.usda`, `/World/industrial/allez_up_silo_1..4`): four touching 9 m silos, 38 m tall,
 against the canal-side wall of the gym (OSM way 54856753). A hand-added footprint is an `Xform` with
 `custom token city:asset = "silo"`, `city:height` and a `city:outline` ring (plus a flat `guide` mesh to see
-it); it has no `city:osmId`. `select --keep-polygon` never removes hand-added prims, and re-fetching never
+it); it has no `city:osmId`. `select --keep-polygon` never removes hand-added prims, and re-importing never
 touches them. `uv run python examples/add_allez_up_silos.py psc` (or `psc-full`) authors them.
 
 ### Power lines and street furniture
 
-`fetch` generates (when OSM has none nearby) wooden **utility poles** every ~36 m along one side of streets and
+`import` generates (when OSM has none nearby) wooden **utility poles** every ~36 m along one side of streets and
 along back alleys (`utility_pole`: single_crossarm, double_crossarm, transformer, streetlight_arm) and the
 **wires** (`power_line`, one aggregate for the layer `utilities`): one prim per span, 4 sagging wires attached
 to the crossarm points of two consecutive poles of a run (`city:pole_a/pole_b` name the poles).
@@ -96,7 +100,8 @@ OSM nodes are used where they exist, else they are placed on sidewalk corners / 
 Every area has its own build dir, `build/<area>/` (`<area>` = the folder name in `scenes/`):
 
 ```sh
-uv run scad-city fetch --area name --bbox S,W,N,E
+uv run scad-city download --area name --bbox S,W,N,E
+uv run scad-city import --area name
 uv run scad-city select --area name --keep-polygon "..."
 uv run scad-city plan scenes/<name>/scene.usda     # writes build/<name>/scene.ninja + params/**
 uvx ninja -f build/<name>/scene.ninja              # assets, layers, scene, sheets, renders
@@ -114,7 +119,8 @@ afterwards to check the triangle budget. This is the command to fetch and build 
 yourself:
 
 ```sh
-uv run scad-city fetch --area psc-full --bbox 45.4745,-73.5760,45.4925,-73.5440
+uv run scad-city download --area psc-full --bbox 45.4745,-73.5760,45.4925,-73.5440   # ~36 MB cache, about a minute
+uv run scad-city import --area psc-full
 # -> scenes/psc-full/osm.usdc (binary when the layer exceeds 20 MB; osm.usda otherwise)
 
 uv run scad-city select --area psc-full --keep-polygon "45.4774,-73.5755 45.4815,-73.5698 45.4864,-73.5632 45.4890,-73.5582 45.4901,-73.5567 45.4871,-73.5564 45.4844,-73.5567 45.4823,-73.5579 45.4806,-73.5602 45.4790,-73.5629 45.4772,-73.5660 45.4763,-73.5701 45.4759,-73.5755"
@@ -134,7 +140,10 @@ Rue Saint-Patrick / Côte-Saint-Paul.
 |---|---|
 | `assets list` | registered asset types, in OSM matching order, with layer and kind |
 | `assets describe TYPE` | params, layer, kind, OSM queries of an asset type |
-| `fetch --area NAME --bbox S,W,N,E [--offline] [--force] [--format auto\|usda\|usdc] [--seed N]` | download OSM data (Overpass, cache `build/osm/<area>.json`) and write `scenes/<area>/osm.usda` (flat guides for every element, plus generated trees/lamps/benches) |
+| `download --area NAME --bbox S,W,N,E [--force]` | download and cache all raw OSM data of the bbox (Overpass): `build/osm/<area>.json` + `<area>.meta.json`; nothing is downloaded when the cache exists |
+| `import --area NAME [--bbox S,W,N,E] [--format auto\|usda\|usdc] [--seed N]` | build `scenes/<area>/osm.usda` from the cache (flat guides for every element, plus generated trees/lamps/benches); downloads first if the cache is missing |
+| `analyze --area NAME [--json FILE] [--top N]` | which asset type handles each cached OSM element; unhandled ones grouped by main tag (to find objects to model next) |
+| `fetch ...` | deprecated: `download` + `import` |
 | `select --area NAME [--keep-polygon "lat,lon ..."] [--deactivate P...] [--activate P...] [--set P param=value]` | edit the selection layer `scenes/<area>/scene.usda` without touching other opinions |
 | `plan scenes/<area>/scene.usda [-o build/<area>/scene.ninja] [--depfile F]` | compose the layer, randomize params, write `build/<area>/params/**.json` and the inner ninja file |
 | `asset SPEC.json... (-o X.usda \| --outdir DIR)` | build assets (all variants) from param specs; run by ninja |

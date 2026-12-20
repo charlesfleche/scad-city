@@ -31,11 +31,11 @@ class NewsBox(AssetType):
 
 | piece | what it does |
 |---|---|
-| `overpass()` | Overpass QL statements, **without** bbox or `;`. `scad-city fetch` unions the statements of every registered type, so a new type is fetched automatically. |
+| `overpass()` | Overpass QL statements, **without** bbox or `;`. `scad-city download` queries *everything* in the bbox (`nwr`), so any new type is covered; the statements are only used for the filtered fallback query when the broad one fails. |
 | `match(tags)` | Does an OSM element with these tags belong to this type? Types are tried in registry order and the **first match wins**: put specific types before generic ones (a church before a generic building). |
 | `osm_params(tags)` | Optional. Params recorded on the prim (`city:<name>`, typed like the `Param`), read from OSM tags (e.g. `{"height": 12.0}` from `height=*` / `building:levels`). Only put what OSM actually knows here. |
 | `to_guide(el, osm, proj)` | Turns the element into `Shape`s (kind, rings in local meters, params, OSM id), each written as one guide prim. The base class does this from `geometry` + `osm_params()`; override for special cases (e.g. one shape per way segment). |
-| `generate(shapes_by_asset, seed)` | Optional, called by `fetch`. Invent extra shapes from the other types (the built-in lamps are spaced along roads, trees scattered in parks). They are written to `osm.usda` as `gen_<asset>_<hash>` prims (hash of `Shape.id`: keep ids stable and deterministic), so they can be deselected like OSM elements. |
+| `generate(shapes_by_asset, seed)` | Optional, called by `import`. Invent extra shapes from the other types (the built-in lamps are spaced along roads, trees scattered in parks). They are written to `osm.usda` as `gen_<asset>_<hash>` prims (hash of `Shape.id`: keep ids stable and deterministic), so they can be deselected like OSM elements. |
 | `variant_names` | One readable, identifier-like name per variant (`["round", "conifer_tall"]`): the USD variant set, contact-sheet labels and `select --set PRIM variant=NAME` use them. Missing/invalid -> `variant_0...`. |
 | `randomize(osm_params, rng)` | Full parameter set. The default keeps the OSM / override values and draws the others from each `Param` (`choices`, else `range`, else `default`). Override for dependent params. |
 | `build(params, variant, rng)` | **footprint / instanced**: returns `Part(build123d_shape, rgb)` centred on the origin, z up, ground at z=0. For footprint types `params["footprint"]` holds the ground rings (centred on their centroid). |
@@ -59,7 +59,7 @@ class NewsBox(AssetType):
 
 ## How OSM and the selection layer carry params
 
-`scad-city fetch` writes `scenes/<area>/osm.usda`. A point element looks like:
+`scad-city import` writes `scenes/<area>/osm.usda`. A point element looks like:
 
 ```usda
 def Xform "node_123" (customData = {dictionary scad_city = {dictionary tags = {string vending = "newspapers"}}})
@@ -122,8 +122,8 @@ news_box = "scad_city_newsbox.news_box:NewsBox"
 
 and run scad-city with the package installed alongside it:
 `uv run --with ./examples/scad-city-newsbox scad-city assets list`. Plugin types are appended after
-the built-ins (so built-ins win ties) and are picked up by `fetch`, `plan`, `sheet` and the
-ninja build alike. Re-run `fetch --offline` (or without it, to download the new OSM queries) so osm.usda contains the new prims.
+the built-ins (so built-ins win ties) and are picked up by `import`, `plan`, `sheet` and the
+ninja build alike. Re-run `scad-city import --area NAME` (no download needed) so osm.usda contains the new prims.
 
 ## Triangle budget tips
 
@@ -139,3 +139,15 @@ block (`scad-city stats build/psc/scene/scene.usda`). Tessellation tolerance is 
   `tests/test_assets.py` fail when a variant exceeds a (generous) triangle cap.
 - Avoid boolean operations in build123d on large solids (slow); build from primitives and
   fuse only small details.
+
+## Finding new objects to model: `scad-city analyze`
+
+`scad-city download` caches every OSM element of the area (`build/osm/<area>.json`, with the query and counts in
+`<area>.meta.json`). `scad-city analyze --area NAME [--json out.json] [--top N]` reads that cache and, for each
+tagged element, finds the first registered type whose `match()` accepts it. It prints how many elements each type
+handles, then the **unhandled** ones grouped by main tag (`amenity=vending_machine`, `highway=crossing`...),
+biggest group first, with the geometry kinds (node / way / area / relation), the other frequent tag keys,
+the lat/lon range and sample ids with their tags. Workflow: analyze, pick a group worth modeling, write an
+`AssetType` whose `match()` takes it (put it before any type that would swallow it), `scad-city sheet` to look at it,
+then `scad-city import --area NAME` and re-run `analyze` (the group should disappear). The group
+`(only descriptive tags)` holds elements that only have names, addresses or `created_by`.

@@ -101,7 +101,7 @@ def area(tmp_path, cli, monkeypatch):
     cache = tmp_path / "build/osm/unit.json"
     cache.parent.mkdir(parents=True)
     cache.write_text(json.dumps(_osm_json()))
-    cli("fetch", "--area", "unit", "--offline")
+    cli("import", "--area", "unit")
     return tmp_path
 
 
@@ -358,3 +358,65 @@ def test_hand_added_prims_survive_polygon_and_pole_takes_its_spans(area, cli):
     v = Usd.Stage.Open(str(out))
     assert v.GetPrimAtPath("/World/utilities/" + first).IsActive()
     assert v.GetPrimAtPath("/World/cameras/top")
+
+
+# ---- download / import / analyze ------------------------------------------------------------
+class _Resp:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def read(self):
+        return json.dumps(self.payload).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_download_caches_with_meta_and_import_builds(tmp_path, cli, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    calls = []
+
+    def fake(req, timeout=0):
+        calls.append(req)
+        d = _osm_json()
+        d.pop("scad_city")
+        return _Resp(d)
+
+    monkeypatch.setattr("urllib.request.urlopen", fake)
+    cli("download", "--area", "unit", "--bbox", BBOX)
+    assert len(calls) == 1 and calls[0].get_header("User-agent")
+    meta = json.loads((tmp_path / "build/osm/unit.meta.json").read_text())
+    assert meta["bbox"] == [float(v) for v in BBOX.split(",")] and meta["counts"]["tagged"] == 8
+    assert "nwr" in meta["query"] and meta["endpoint"].startswith("https://")
+    assert json.loads((tmp_path / "build/osm/unit.json").read_text())["elements"]
+    cli("download", "--area", "unit", "--bbox", BBOX)  # cached: no network
+    assert len(calls) == 1
+    cli("download", "--area", "unit", "--bbox", BBOX, "--force")
+    assert len(calls) == 2
+    cli("import", "--area", "unit")  # from the cache, no network
+    assert len(calls) == 2 and (tmp_path / "scenes/unit/osm.usda").exists()
+
+
+def test_import_downloads_when_cache_missing(tmp_path, cli, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=0: _Resp({"elements": _osm_json()["elements"]}))
+    assert cli("import", "--area", "unit", "--bbox", BBOX).exit_code == 0
+    assert (tmp_path / "build/osm/unit.json").exists() and (tmp_path / "scenes/unit/osm.usda").exists()
+    assert cli("import", "--area", "other", ok=False).exit_code != 0  # nothing to go on
+
+
+def test_analyze_groups_unhandled(area, cli):
+    data = json.loads((area / "build/osm/unit.json").read_text())
+    data["elements"].append({"type": "node", "id": 900, "lat": 45.4, "lon": -73.5, "tags": {"amenity": "vending_machine", "name": "x"}})
+    data["elements"].append({"type": "node", "id": 901, "lat": 45.4, "lon": -73.5, "tags": {"amenity": "vending_machine"}})
+    (area / "build/osm/unit.json").write_text(json.dumps(data))
+    res = cli("analyze", "--area", "unit", "--json", "a.json")
+    assert "amenity=vending_machine" in res.output
+    r = json.loads((area / "a.json").read_text())
+    top = r["unhandled"][0]
+    assert top["tag"] == "amenity=vending_machine" and top["count"] == 2 and top["kinds"] == {"node": 2}
+    assert top["samples"][0]["id"] == "node/900"
+    assert r["handled"]["tree"] == 3 and r["handled_total"] >= 6

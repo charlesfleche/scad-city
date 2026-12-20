@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import json
 import time
 import urllib.error
@@ -19,35 +20,102 @@ OVERPASS_URLS = [
 USER_AGENT = "scad-city/0.1"
 
 
+BROAD = ["nwr"]  # everything with a tag or without: analysis can then find unhandled objects
+FILTER_KEYS = ["building", "highway", "railway", "landuse", "leisure", "amenity", "natural", "waterway", "man_made",
+               "power", "barrier", "shop", "tourism", "historic", "sport", "public_transport", "emergency",
+               "advertising", "street_cabinet"]
+
+
+def filtered_statements(extra: list[str]) -> list[str]:
+    """Fallback when the broad query is too big: ways/relations with a known key, every tagged node,
+    plus the statements of the registered asset types."""
+    st = [f'{k}["{key}"]' for key in FILTER_KEYS for k in ("way", "rel")] + ['node[~"."~"."]']
+    return st + [s for s in extra if s not in st]
+
+
 def build_query(statements: list[str], bbox: tuple[float, float, float, float]) -> str:
     """Union of all statements restricted to bbox (south, west, north, east)."""
     b = ",".join(str(v) for v in bbox)
     body = "\n".join(f"  {s}({b});" for s in statements)
-    return f"[out:json][timeout:120];\n(\n{body}\n);\nout body;\n>;\nout skel qt;\n"
+    return f"[out:json][timeout:180];\n(\n{body}\n);\nout body;\n>;\nout skel qt;\n"
 
 
-def fetch(bbox, statements: list[str], cache: str | Path, force: bool = False) -> dict:
-    """Run the query (or reuse the cache file). The result gets a `scad_city` key with the bbox."""
-    cache = Path(cache)
-    if cache.exists() and not force:
-        return json.loads(cache.read_text())
-    query = build_query(statements, bbox)
+def cache_paths(area: str, root: str | Path = "build/osm") -> tuple[Path, Path]:
+    """(raw Overpass json, meta sidecar) of an area."""
+    root = Path(root)
+    return root / f"{area}.json", root / f"{area}.meta.json"
+
+
+def load_cache(area: str, root: str | Path = "build/osm") -> dict | None:
+    cache, _ = cache_paths(area, root)
+    return json.loads(cache.read_text()) if cache.exists() else None
+
+
+def cached_meta(area: str, root: str | Path = "build/osm") -> dict:
+    _, meta = cache_paths(area, root)
+    return json.loads(meta.read_text()) if meta.exists() else {}
+
+
+def dedupe(elements: list[dict]) -> list[dict]:
+    """Overpass prints nodes twice (`out body` then the `>` recursion as skeleton, without tags):
+    keep one element per (type, id), the one with tags."""
+    best: dict = {}
+    for e in elements:
+        k = (e["type"], e["id"])
+        if k not in best or (e.get("tags") and not best[k].get("tags")):
+            best[k] = e
+    return list(best.values())
+
+
+def _post(query: str, bbox, urls) -> tuple[dict, str]:
     data = urllib.parse.urlencode({"data": query}).encode()
     last = None
-    for url in OVERPASS_URLS:
+    for url in urls:
         for attempt in range(3):
             try:
                 req = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT})
-                with urllib.request.urlopen(req, timeout=180) as r:
+                with urllib.request.urlopen(req, timeout=240) as r:
                     result = json.loads(r.read())
-                result["scad_city"] = {"bbox": list(bbox), "query": query}
-                cache.parent.mkdir(parents=True, exist_ok=True)
-                cache.write_text(json.dumps(result))
-                return result
+                if "elements" not in result:
+                    raise json.JSONDecodeError("no elements", "", 0)
+                return result, url
             except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
                 last = e
                 time.sleep(2 + 4 * attempt)
-    raise RuntimeError(f"Overpass fetch failed: {last}")
+    raise RuntimeError(f"Overpass failed: {last}")
+
+
+def download(area: str, bbox, extra_statements: list[str] = (), force: bool = False,
+             root: str | Path = "build/osm", urls=None) -> tuple[dict, dict]:
+    """Download the raw OSM data of a bbox into `<root>/<area>.json` + `<area>.meta.json`
+    (bbox, area, time, endpoint, query, element counts). A present cache is reused unless `force`.
+    Returns (data, meta)."""
+    cache, metaf = cache_paths(area, root)
+    if cache.exists() and not force:
+        data = json.loads(cache.read_text())
+        return data, cached_meta(area, root) or {"bbox": data.get("scad_city", {}).get("bbox")}
+    bbox = tuple(float(v) for v in bbox)
+    urls = urls or OVERPASS_URLS
+    try:
+        query = build_query(BROAD, bbox)
+        result, url = _post(query, bbox, urls)
+        mode = "broad"
+    except RuntimeError as e:  # too big or timeout: known keys only
+        print(f"broad Overpass query failed ({e}); using the filtered query")
+        query = build_query(filtered_statements(list(extra_statements)), bbox)
+        result, url = _post(query, bbox, urls)
+        mode = "filtered"
+    els = result["elements"] = dedupe(result["elements"])
+    counts = {t: sum(e["type"] == t for e in els) for t in ("node", "way", "relation")}
+    counts["tagged"] = sum(bool(e.get("tags")) for e in els)
+    meta = {"area": area, "bbox": list(bbox), "downloaded": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+            "endpoint": url, "query_mode": mode, "query": query, "counts": counts,
+            "osm_base": result.get("osm3s", {}).get("timestamp_osm_base")}
+    result["scad_city"] = {"bbox": list(bbox), "query": query}
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(result))
+    metaf.write_text(json.dumps(meta, indent=1))
+    return result, meta
 
 
 class OsmData:
@@ -55,6 +123,7 @@ class OsmData:
 
     def __init__(self, data: dict):
         self.data = data
+        data = {**data, "elements": dedupe(data["elements"])}
         self.nodes = {e["id"]: e for e in data["elements"] if e["type"] == "node"}
         self.ways = {e["id"]: e for e in data["elements"] if e["type"] == "way"}
         self.relations = {e["id"]: e for e in data["elements"] if e["type"] == "relation"}

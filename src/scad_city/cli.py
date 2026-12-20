@@ -47,39 +47,105 @@ def assets_describe(name):
 
 
 # ---- OSM -> osm.usda, selection ------------------------------------------------------
+def _statements() -> list[str]:
+    from . import registry
+
+    st = []
+    for t in registry.all_types().values():
+        st += [x for x in t.overpass() if x not in st]
+    return st
+
+
+def _bbox(text):
+    try:
+        box = [float(v) for v in text.split(",")]
+        assert len(box) == 4
+    except (ValueError, AssertionError):
+        raise click.UsageError("--bbox must be S,W,N,E (four numbers)") from None
+    return box
+
+
 @main.command()
-@click.option("--bbox", default=None, help="south,west,north,east (not needed with --offline)")
-@click.option("--area", required=True, help="Area name: scenes/<area>/osm.usda, build/osm/<area>.json")
-@click.option("-o", "--output", default=None, help="Overpass cache. Default: build/osm/<area>.json")
-@click.option("--force", is_flag=True, help="Ignore the Overpass cache")
-@click.option("--offline", is_flag=True, help="Rebuild osm.usda from the cache, no network")
+@click.option("--area", required=True, help="Area name: build/osm/<area>.json and <area>.meta.json")
+@click.option("--bbox", required=True, help="south,west,north,east")
+@click.option("--force", is_flag=True, help="Download again even if the cache exists")
+def download(area, bbox, force):
+    """Download and cache the raw OSM data of a bbox (Overpass; everything, tagged or not).
+
+    Writes build/osm/<area>.json (raw Overpass JSON) and build/osm/<area>.meta.json (bbox, time,
+    endpoint, query, counts). Nothing is downloaded when the cache exists, unless --force.
+    """
+    from . import osm
+
+    cache, _ = osm.cache_paths(area)
+    if cache.exists() and not force:
+        click.echo(f"{cache}: cached (use --force to download again)")
+        return
+    data, meta = osm.download(area, _bbox(bbox), _statements(), force)
+    c = meta["counts"]
+    click.echo(f"{cache}: {c['node']} nodes, {c['way']} ways, {c['relation']} relations ({c['tagged']} tagged), {meta['query_mode']} query")
+
+
+@main.command("import")
+@click.option("--area", required=True, help="Area name: scenes/<area>/osm.usda, cache build/osm/<area>.json")
+@click.option("--bbox", default=None, help="south,west,north,east (only to download a missing cache)")
 @click.option("--format", "fmt", type=click.Choice(["auto", "usda", "usdc"]), default="auto", show_default=True,
               help="osm layer format (auto: binary usdc above 20 MB)")
 @click.option("--seed", default=None, type=int, help="Seed of generated elements and randomization (kept if omitted)")
-def fetch(bbox, area, output, force, offline, fmt, seed):
-    """Download OSM data (Overpass, cached) and write scenes/<area>/osm.usda (flat proxies).
+def import_cmd(area, bbox, fmt, seed):
+    """Build scenes/<area>/osm.usda (flat guide shapes) from the OSM cache, downloading it if missing.
 
     Re-running only rewrites osm.usda; your selection layer scenes/<area>/scene.usda is untouched.
     """
-    from . import osm, registry
-    from .fetchbuild import build_osm_layer
+    from . import osm
+    from .fetchbuild import build_osm_layer, existing_osm_layer, previous_meta
 
-    cache = Path(output or f"build/osm/{area}.json")
-    if offline:
-        if not cache.exists():
-            raise click.ClickException(f"--offline: no cache file {cache}")
-        data = json.loads(cache.read_text())
-    else:
-        if not bbox:
-            raise click.UsageError("--bbox S,W,N,E is required (unless --offline)")
-        box = tuple(float(v) for v in bbox.split(","))
-        statements = []
-        for t in registry.all_types().values():
-            statements += [s for s in t.overpass() if s not in statements]
-        data = osm.fetch(box, statements, cache, force)
-        click.echo(f"{len(data['elements'])} OSM elements -> {cache}")
-    out, counts = build_osm_layer(data, Path("scenes") / area, area, seed, sys.argv[1:], fmt)
+    folder = Path("scenes") / area
+    data = osm.load_cache(area)
+    if data is None:
+        box = _bbox(bbox) if bbox else (osm.cached_meta(area).get("bbox") or previous_meta(folder).get("bbox"))
+        if not box:
+            raise click.UsageError(f"no cache build/osm/{area}.json: give --bbox S,W,N,E (or run `download`)")
+        data, _ = osm.download(area, box, _statements())
+        click.echo(f"downloaded {len(data['elements'])} OSM elements")
+    elif bbox and data.get("scad_city", {}).get("bbox") != _bbox(bbox):
+        click.echo("note: --bbox ignored, the cache has its own bbox (run `download --force` to change it)")
+    out, counts = build_osm_layer(data, folder, area, seed, sys.argv[1:], fmt)
     click.echo(f"{out}: " + ", ".join(f"{n}={c}" for n, c in counts.items() if c))
+
+
+@main.command()
+@click.option("--area", required=True)
+@click.option("--bbox", default=None, help="south,west,north,east")
+@click.option("--force", is_flag=True)
+@click.option("--format", "fmt", type=click.Choice(["auto", "usda", "usdc"]), default="auto")
+@click.option("--seed", default=None, type=int)
+@click.option("--offline", is_flag=True, help="Ignored (kept for old command lines)")
+@click.pass_context
+def fetch(ctx, area, bbox, force, fmt, seed, offline):
+    """Deprecated: `download` then `import`."""
+    click.echo("note: `fetch` is deprecated, use `download` then `import`", err=True)
+    if bbox:
+        ctx.invoke(download, area=area, bbox=bbox, force=force)
+    ctx.invoke(import_cmd, area=area, bbox=bbox, fmt=fmt, seed=seed)
+
+
+@main.command()
+@click.option("--area", required=True)
+@click.option("--json", "json_out", default=None, type=click.Path(), help="Also write the full report as JSON")
+@click.option("--top", default=None, type=int, help="Only the N biggest unhandled groups in the text")
+def analyze(area, json_out, top):
+    """Report which asset type handles each OSM element and group the unhandled ones by tag."""
+    from . import analyze as an
+    from . import osm
+
+    data = osm.load_cache(area)
+    if data is None:
+        raise click.ClickException(f"no cache build/osm/{area}.json: run `scad-city download --area {area} --bbox ...`")
+    r = an.analyze(data)
+    click.echo(an.format_text(r, top))
+    if json_out:
+        Path(json_out).write_text(json.dumps(r, indent=1))
 
 
 @main.command()
