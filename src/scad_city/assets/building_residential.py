@@ -13,9 +13,13 @@ import math
 
 from .. import palette
 from ..palette import hex_color, shade
+from ..mesh import Model
+from ..util import make_rng
 from .base import Part
-from .building import (BuildingBase, Style, bay_centers, brackets, brick_patches, door, edge_point,
+from .building import (V, BuildingBase, Style, bay_centers, brackets, brick_patches, door, edge_point,
                        iron_flight, iron_rail, iron_spiral, window)
+from .creatures import CATS, PEOPLE, build_cat, build_person
+from .life_util import heading
 
 # per-variant look: wall palette, trim, rails, stair kinds (list: one stair per entry, "L"/"R" side)
 VARIANTS = [
@@ -26,6 +30,40 @@ VARIANTS = [
     dict(name="dark_brick_double_spiral_stairs", wall="BRICK_DARK", iron="IRON_GREEN", stairs=["spiral", "spiral"], balc="third"),
     dict(name="yellow_brick_perpendicular_stairs", wall="BRICK_YELLOW", iron="IRON_BLACK", stairs=["perp"], balc="third"),
 ]
+
+
+# ---- elevated life ---------------------------------------------------------------------------------
+# People and cats on balconies, stair landings, front steps and roofs are baked INTO the building mesh, placed
+# on "perches" that the facade code itself records (`ctx.perches`) while it models the balcony / landing / stoop
+# (same variables, so geometry and perches cannot disagree), and chosen with an rng keyed by the footprint only.
+# Being part of the variant's mesh, they follow variant switches and never float. Probabilities are per building.
+P_BALCONY_PERSON, P_BALCONY_CAT = 0.06, 0.06
+P_LANDING_PERSON, P_LANDING_CAT = 0.04, 0.04
+P_STEP_PERSON, P_STEP_CAT = 0.03, 0.04
+P_ROOF_CAT = 0.07
+BALCONY_PEOPLE = ("sitting_blue", "sitting_orange", "walker_teal_coat", "walker_mustard", "elder_with_cane")
+STAND_PEOPLE = ("walker_red_coat", "walker_teal_coat", "walker_mustard", "walker_grey_parka", "elder_with_cane",
+                "kid_yellow", "kid_blue")
+RAIL_CATS = ("tabby_sitting", "black_sitting", "white_sitting")
+RAIL_TOP = 0.95 + 0.05  # iron_rail: posts 0.95 high + a 0.1 thick top bar
+
+
+def add_life(b, parts, x, y, z, angle):
+    """Merge life `parts` (feet on z = 0, front +Y) into the builder `b`, rotated by `angle` deg about Z."""
+    c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    for part in parts:
+        raw = b._r(part.color)
+        o = len(raw.v)
+        raw.v += [V(x + p[0] * c - p[1] * s, y + p[0] * s + p[1] * c, z + p[2]) for p in part.shape.v]
+        raw.t += [(o + i, o + j, o + k) for i, j, k in part.shape.t]
+
+
+def add_person(b, variant, x, y, z, angle):
+    add_life(b, build_person(variant), x, y, z, angle)
+    if PEOPLE[variant][0] == "sitting":  # a little wooden stool under the seat
+        m = Model()
+        m.box((0.55, 0.38, 0.22), -0.2, 0.2, -0.22, 0.12, 0.0, 0.43)
+        add_life(b, m.parts(), x, y, z, angle)
 
 
 class ResidentialBuilding(BuildingBase):
@@ -70,6 +108,7 @@ class ResidentialBuilding(BuildingBase):
     def facade(self, ctx, parts, b):
         st, front, hf, rng = ctx.st, ctx.front, ctx.hf, ctx.rng
         fn = front.n
+        ctx.perches = []
         plan = self.front_plan(ctx)
         ctx.plan = plan
         for e in ctx.edges:
@@ -103,6 +142,7 @@ class ResidentialBuilding(BuildingBase):
         self.balconies(ctx, b, plan)
         if st.cfg.get("porch"):
             self.porch(ctx, b, plan)
+        self.life(ctx, b)
 
     def front_plan(self, ctx):
         """Where the doors / stairs go along the front edge."""
@@ -180,6 +220,7 @@ class ResidentialBuilding(BuildingBase):
         o = edge_point(e, s)
         for i in range(3):  # stoop: three chunky steps
             b.box(o, e.t, e.n, -1.0, 1.0, 0.0, 0.34 * (3 - i) + 0.35, 0.0, 0.23 * (i + 1), st.conc)
+        ctx.perches.append(("step", s, 0.55, 0.46))  # second step: top z 0.46, 0.7 m deep
         z = 3.0
         b.box(o, e.t, e.n, -1.0, 1.0, -0.05, 0.9, 2.95, 3.05, st.cornice)  # little hood
         for sgn in (-1, 1):
@@ -205,6 +246,7 @@ class ResidentialBuilding(BuildingBase):
             R = 1.15
             w_c = R + 0.05
             self.landing(ctx, b, s_d - R, s_d + R, 0.0, w_c, hs, iron)
+            ctx.perches.append(("landing", s_d, 0.5, hs))
             a0, a1 = (0, 180) if side == "L" else (180, 0)
             iron_spiral(b, (s_d, w_c), o0, t, n, R, steps, rise, 0.0, a0, a1, iron)
         elif kind == "straight":
@@ -215,9 +257,11 @@ class ResidentialBuilding(BuildingBase):
             u = (-t[0] * sgn, -t[1] * sgn)
             iron_flight(b, of, u, n, steps, Ls / steps, rise, 0.0, 1.0, iron, rail_sides=(1.0, 0.0))
             self.landing(ctx, b, s_d - 0.75, s_d + 0.75, 0.0, 1.45, hs, iron)
+            ctx.perches.append(("landing", s_d - sgn * 0.3, 0.55, hs))  # the flight arrives on the sgn side
         else:  # perpendicular straight flight, ascending toward the wall
             w, Ld, run = 1.1, 1.35, 0.27
             self.landing(ctx, b, s_d - 0.8, s_d + 0.8, 0.0, Ld, hs, iron)
+            ctx.perches.append(("landing", s_d, 0.5, hs))
             of = (o0[0] + t[0] * (s_d - w / 2) + n[0] * (Ld + steps * run),
                   o0[1] + t[1] * (s_d - w / 2) + n[1] * (Ld + steps * run))
             iron_flight(b, of, (-n[0], -n[1]), t, steps, run, rise, 0.0, w, iron, rail_sides=(0.0, 1.0))
@@ -253,6 +297,7 @@ class ResidentialBuilding(BuildingBase):
         o = edge_point(e, 0)
         b.box(o, e.t, e.n, s - w / 2, s + w / 2, 0.0, 1.5, z - 0.3, z, st.trim)
         iron_rail(b, o, e.t, e.n, s - w / 2, s + w / 2, 0.0, 1.5, z, st.stair)
+        ctx.perches.append(("balcony", s, w, z))
         if door_on:
             door(b, e, s, 1.1, 2.2, st, z0=z, color=st.door)
         else:
@@ -268,9 +313,77 @@ class ResidentialBuilding(BuildingBase):
             b.box(o, t, n, sgn * 1.4 - 0.1, sgn * 1.4 + 0.1, 1.7, 1.9, 0.0, 2.95, st.trim)
         iron_rail(b, edge_point(e, 0), t, n, s - 1.4, s + 1.4, 0.0, 1.9, 0.7, st.stair, h=0.85, sides=("front",))
 
+    # ------------------------------------------------------------------ life
+    def life(self, ctx, b):
+        """Put people / cats on the perches recorded by the facade (see the module-level notes)."""
+        e = ctx.front
+        rng = make_rng("life", round(ctx.poly.area, 2), ctx.floors)
+        o = edge_point(e, 0)
+        nang = heading(*e.n)
+        log = self.life_log = getattr(self, "life_log", [])
+
+        def at(s, r):
+            return o[0] + e.t[0] * s + e.n[0] * r, o[1] + e.t[1] * s + e.n[1] * r
+
+        for kind, s, a, z in ctx.perches:
+            if kind == "balcony":
+                if rng.random() < P_BALCONY_PERSON:
+                    v = rng.choice(BALCONY_PEOPLE)
+                    x, y = at(s + rng.uniform(-0.3, 0.3) * a / 2, 0.55 if PEOPLE[v][0] == "sitting" else 0.8)
+                    add_person(b, v, x, y, z, nang + rng.uniform(-25, 25))
+                    log.append(("person", kind))
+                elif rng.random() < P_BALCONY_CAT / (1 - P_BALCONY_PERSON):
+                    x, y = at(s + rng.uniform(-0.5, 0.5) * (a - 0.6), 1.5)  # on the front rail
+                    add_life(b, build_cat(rng.choice(RAIL_CATS)), x, y, z + RAIL_TOP, nang + rng.uniform(-50, 50))
+                    log.append(("cat", kind))
+            elif kind == "landing":
+                if rng.random() < P_LANDING_PERSON:
+                    x, y = at(s, a)
+                    add_person(b, rng.choice(STAND_PEOPLE), x, y, z, nang + rng.uniform(-30, 30))
+                    log.append(("person", kind))
+                elif rng.random() < P_LANDING_CAT / (1 - P_LANDING_PERSON):
+                    x, y = at(s, a)
+                    add_life(b, build_cat(rng.choice(list(CATS))), x, y, z, nang + rng.uniform(-60, 60))
+                    log.append(("cat", kind))
+            elif kind == "step":
+                if rng.random() < P_STEP_PERSON:
+                    x, y = at(s + rng.choice((-0.45, 0.45)), a)
+                    add_person(b, rng.choice(STAND_PEOPLE), x, y, z, nang + rng.uniform(-30, 30))
+                    log.append(("person", kind))
+                elif rng.random() < P_STEP_CAT / (1 - P_STEP_PERSON):
+                    x, y = at(s + rng.choice((-0.55, 0.55)), a)
+                    add_life(b, build_cat(rng.choice(list(CATS))), x, y, z, nang + rng.uniform(-60, 60))
+                    log.append(("cat", kind))
+
+    def roof_cat(self, ctx, b):
+        """A cat on the flat roof, a little inside the parapet, looking over it."""
+        from shapely.geometry import Point
+        poly, h = ctx.poly, ctx.h
+        rng = make_rng("life-roof", round(poly.area, 2), ctx.floors)
+        if poly.area < 30 or rng.random() > P_ROOF_CAT:
+            return
+        ring = poly.buffer(-0.95, join_style=2)
+        if ring.is_empty or ring.geom_type != "Polygon":
+            return
+        keep = [poly.representative_point(), poly.centroid]
+        e = ctx.front
+        pedim = Point(*edge_point(e, e.L / 2))
+        ext = ring.exterior
+        for _ in range(12):
+            q = ext.interpolate(rng.random() * ext.length)
+            if any(q.distance(k) < 3.0 for k in keep) or q.distance(pedim) < e.L * 0.25 + 1.2:
+                continue
+            nearest = poly.exterior.interpolate(poly.exterior.project(q))
+            dx, dy = nearest.x - q.x, nearest.y - q.y  # toward the parapet
+            add_life(b, build_cat(rng.choice(list(CATS))), q.x, q.y, h + 0.12, heading(dx, dy) + rng.uniform(-50, 50))
+            self.life_log = getattr(self, "life_log", [])
+            self.life_log.append(("cat", "roof"))
+            return
+
     # ------------------------------------------------------------------ roof
     def roof(self, ctx, parts, b):
         self.flat_roof(ctx, parts)
+        self.roof_cat(ctx, b)
         st, h, rng = ctx.st, ctx.h, ctx.rng
         inner = ctx.poly.buffer(-1.8)
         if inner.is_empty:

@@ -94,7 +94,14 @@ deactivate any of them in the selection layer. All are instanced point types wit
 | `cat` (critters) | tabby_sitting, black_sitting, ginger_loaf, tuxedo_walking, white_sitting, grey_sleeping | in front of houses (stoops), park lawns |
 
 psc test block: ~580 cars, 14 trucks, ~230 people, ~40 squirrels, ~25 cats. Preview a type with `scad-city sheet car -n 24 --png x.png`.
-Not modeled yet: people on balconies / cafe terraces, cats on roofs and fences (points have no height).
+**Life above ground** is baked into the residential building mesh (`assets/building_residential.py`, `life()` / `roof_cat()`), not
+generated as points: the facade code records a *perch* (`ctx.perches`: balcony floor at level k, top landing of each outside
+staircase, second front step) right where it models that balcony / landing / stoop, and a deterministic rng (keyed by the
+footprint) puts a few people (sitting on a stool, standing) and cats (on the balcony rail, on the landing, on the step, on the
+flat roof inside the parapet) there, reusing `build_person` / `build_cat`. Because they are part of each variant's mesh they follow
+variant switches and never float (balconies and stairs differ per variant); the price is that they cannot be deactivated one by one
+(re-import / tune `P_*` in the module instead). psc test block: ~25 people and ~40 cats above ground. Not modeled: squirrels on
+roofs, cats on back fences, cafe terraces.
 
 ## Animated sun (sunrise to sunset)
 
