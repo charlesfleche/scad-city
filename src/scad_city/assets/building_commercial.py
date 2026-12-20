@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from .. import palette
 from ..palette import hex_color, shade
-from .base import Part
-from .building import BuildingBase, Style, bay_centers, door, edge_point, window
+from .base import Param, Part
+from .building import BuildingBase, Style, bay_centers, brackets, brick_patches, door, edge_point, window
 
 
 class CommercialBuilding(BuildingBase):
@@ -20,19 +20,48 @@ class CommercialBuilding(BuildingBase):
     svg_color = "#e8b04a"
     sample_scale = 1.4
     front_prefers = "long"
+    variant_count = 4
+    variant_names = ["brick_shopfront_striped_awnings", "cream_cornice_shopfront", "pastel_modern_storefront",
+                     "metal_clad_gym"]
+
+    def extra_params(self):
+        return [Param("style", str, "auto", "auto = by variant / OSM tags (climbing gym), or force a look",
+                      choices=["auto", "storefront", "metal_clad_gym"], from_svg=True)]
+
+    def svg_params(self, tags):
+        out = super().svg_params(tags)
+        text = " ".join([tags.get("name", ""), tags.get("sport", ""), tags.get("leisure", "")]).lower()
+        if "climbing" in text or "allez up" in text:
+            out["style"] = "metal_clad_gym"
+        return out
+
+    def randomize(self, svg_params, rng):
+        out = super().randomize(svg_params, rng)
+        if "style" not in svg_params:
+            out["style"] = "auto"
+        return out
+
+    def gym(self, variant):
+        sty = getattr(self, "style_now", "auto")
+        return sty == "metal_clad_gym" or (sty == "auto" and variant == 3)
+
+    def build(self, params, variant, rng):
+        self.style_now = params.get("style", "auto")
+        return super().build(params, variant, rng)
 
     def style(self, poly, variant, rng):
         c = hex_color
         base = int(poly.area * 10) % 5
         pool = [palette.BRICK[base % 6], palette.CREAM[base % 4], palette.PASTEL[(base + variant) % 6]]
-        wall = c(pool[variant % 3])
+        gym = self.gym(variant)
+        wall = c(pool[variant % 3]) if not gym else c("#9aa6b0")
         wall = shade(wall, rng.uniform(0.96, 1.04))
         aw = [c(palette.AWNINGS[(base + variant + i) % 5]) for i in range(2)]
         return Style(wall=wall, trim=c(palette.TRIM_LIGHT), cornice=shade(wall, 0.72) if variant else c(palette.TRIM_LIGHT),
                      frame=c(palette.TRIM_LIGHT), parapet=shade(wall, 0.95),
-                     plinth=c("#7d7a80"), roof=c((palette.ROOFS_BIG if poly.area > 1200 else palette.ROOFS_BIG + palette.ROOFS_COOL[:2] + palette.ROOFS_WARM[:2])[(base + variant * 2) % (3 if poly.area > 1200 else 7)]), glass=c(palette.GLASS[variant % 3]),
+                     plinth=c("#7d7a80"), roof=c((palette.ROOFS_BIG if poly.area > 1200 else palette.ROOFS_BIG + palette.ROOFS_COOL[:2] + palette.ROOFS_WARM[:2])[(base + variant * 2) % (3 if poly.area > 1200 else 7)]), glass=c(palette.GLASS[variant % 3]) if not gym else c("#2c3e55"),
                      glass_alt=c(palette.GLASS_WARM), door=c(palette.DOORS[(base + variant) % 5]),
-                     awning=aw, sign=shade(c(palette.IRON), 1.1) if variant != 1 else c("#6b4a35"))
+                     gym=gym, awning=aw, sign=shade(c(palette.IRON), 1.1) if variant != 1 else c("#6b4a35"))
 
     def floor_count(self, h):
         return max(1, round((h - 3.8) / 3.2) + 1) if h > 6.5 else 1
@@ -45,6 +74,8 @@ class CommercialBuilding(BuildingBase):
         super().body(ctx, parts, b)
 
     def facade(self, ctx, parts, b):
+        if ctx.st.gym:
+            return self.gym_facade(ctx, parts, b)
         st, front, rng = ctx.st, ctx.front, ctx.rng
         gh = self.ground_height(ctx)
         upper = max(0, ctx.floors - 1)
@@ -61,7 +92,7 @@ class CommercialBuilding(BuildingBase):
             for fl in range(upper):
                 z0 = gh + fl * hf + (hf - wh) / 2
                 for s in centers:
-                    window(b, e, s, z0, 1.2, wh, st, sill=e.idx == front.idx, mullion=True, rng=rng)
+                    window(b, e, s, z0, 1.2, wh, st, sill=e.idx == front.idx, mullion=True, rng=rng, lintel=e.idx == front.idx)
         # ground floor: shopfront on the front edge, small windows elsewhere
         self.shopfront(ctx, b, gh)
         for e in ctx.edges:
@@ -69,6 +100,47 @@ class CommercialBuilding(BuildingBase):
                 continue
             for s in bay_centers(e.L, 3.6 * k, 1.9, margin=1.2, max_n=40):
                 window(b, e, s, 1.1, 1.3, min(1.8, gh * 0.45), st, sill=False, mullion=False, rng=rng)
+
+    def gym_facade(self, ctx, parts, b):
+        """Corrugated metal cladding (vertical stripes of slightly different greys/blues), big glazing,
+        an entrance canopy and a sign band, a few coloured climbing holds on a wall panel."""
+        st, rng = ctx.st, ctx.rng
+        tones = [st.wall, shade(st.wall, 0.93), shade(st.wall, 1.06), shade(st.wall, 0.86)]
+        h = ctx.h
+        budget = 900
+        total = sum(e.L for e in ctx.edges)
+        pitch = max(0.75, total * 2 / budget * 1.0)
+        for e in ctx.edges:
+            if e.L < 0.5:
+                continue
+            o = edge_point(e, 0)
+            n = max(1, int(e.L / pitch))
+            w = e.L / n
+            for i in range(n):
+                b.quad(o, e.t, e.n, i * w, (i + 1) * w, 0.015, 0.8, h - 0.6, tones[(i * 7 + (i // 3)) % 4])
+            # horizontal ribs
+            for z in (h * 0.5,) if e.L > 2 else ():
+                b.box(o, e.t, e.n, 0, e.L, -0.02, 0.05, z, z + 0.12, shade(st.wall, 0.8))
+            # big windows
+            if e.L > 7:
+                k = max(1, int((e.L - 3) / (7.0 if e.idx == ctx.front.idx else 11.0)))
+                for j in range(k):
+                    s = 2.0 + (e.L - 4.0) * (j + 0.5) / k
+                    window(b, e, s, 1.3, 3.2, min(3.0, h * 0.35), st, border=0.25, sill=False, mullion=True, rng=None)
+                    if h > 6.5:
+                        window(b, e, s, h * 0.62, 3.2, min(1.6, h * 0.2), st, border=0.2, sill=False, mullion=True)
+        e = ctx.front
+        o = edge_point(e, e.L / 2)
+        b.box(o, e.t, e.n, -2.2, 2.2, -0.1, 2.3, 3.4, 3.65, hex_color("#e63946"))  # entrance canopy
+        for sgn in (-1, 1):
+            b.box(o, e.t, e.n, sgn * 2.0 - 0.08, sgn * 2.0 + 0.08, 2.1, 2.26, 0.0, 3.4, hex_color("#46464f"))
+        door(b, e, e.L / 2, 1.8, 2.6, st, z0=0.0, color=hex_color("#2c3e55"))
+        b.box(o, e.t, e.n, -min(5.0, e.L / 2 - 0.5), min(5.0, e.L / 2 - 0.5), -0.05, 0.35, h - 1.6, h - 0.5, hex_color("#2b2f3a"))
+        cols = [hex_color(c) for c in palette.HOLDS]
+        for i in range(34):  # holds on the front wall
+            s = e.L / 2 + rng.uniform(-6, 6) if e.L > 14 else rng.uniform(1, e.L - 1)
+            z = rng.uniform(4.0, h - 2.0)
+            b.box(edge_point(e, s), e.t, e.n, -0.12, 0.12, 0.0, 0.2, z, z + 0.2, cols[i % len(cols)])
 
     def shopfront(self, ctx, b, gh):
         st, e, rng = ctx.st, ctx.front, ctx.rng
@@ -95,6 +167,8 @@ class CommercialBuilding(BuildingBase):
 
     def roof(self, ctx, parts, b):
         self.flat_roof(ctx, parts, cornice=0.6, parapet=0.9)
+        if not ctx.st.gym and ctx.front.L > 5:
+            brackets(b, ctx.front, ctx.st, ctx.h, color=ctx.st.cornice)
         self.roof_units(ctx, b, pitch=12.0, max_n=60)
         if 60 < ctx.poly.area < 220 and ctx.variant != 1:
             p = ctx.poly.representative_point()

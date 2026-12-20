@@ -15,6 +15,7 @@ BUILTIN = [
     ("water", "Water"),
     ("railway", "Railway"),
     ("road", "Road"),
+    ("silo", "Silo"),
     ("building_civic", "CivicBuilding"),
     ("building_industrial", "IndustrialBuilding"),
     ("building_commercial", "CommercialBuilding"),

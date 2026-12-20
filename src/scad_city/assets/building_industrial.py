@@ -1,20 +1,30 @@
-"""Industrial buildings: old brick factories (think Nordelec along the Lachine Canal).
+"""Industrial buildings of the Lachine Canal district.
 
-Tall bays of big framed windows, a stone belt course on every floor, parapet with stone cap.
-Roof variants (same footprint/height): 0 = flat + roof boxes (+ chimney on big footprints),
-1 = sawtooth roof on the oriented bounding rectangle (near-rectangular footprints, else flat
-with a water tank), 2 = flat + water tower + chimney.
+`style` param: "heritage_brick" (multi-storey brick mill/factory: rusticated stone base, brick piers
+running full height with Art Deco caps, long rows of multi-paned steel windows, penthouses, a round
+brick chimney on a 2-storey powerhouse corner: Le Nordelec), "sawtooth_works" (low brick works under
+a sawtooth roof), "modern_shed" (metal-clad shed with loading docks). "auto" (default): heritage
+when `levels` >= 5 (or the walls are >= 20 m), else picked by variant.
+Footprints may have holes (courtyards): their walls get facades facing the courtyard.
 """
 
 from __future__ import annotations
 
 import math
 
+from shapely.geometry import Polygon, box as sbox
+from shapely.geometry.polygon import orient
+
 from .. import palette
 from ..mesh import cone, cylinder, extrude_geom
 from ..palette import hex_color, shade
-from .base import Part
-from .building import (BuildingBase, Style, bay_centers, edge_point, mrr_info, window)
+from .base import Param, Part
+from .building import (BuildingBase, Ctx, Style, bay_centers, edge_point, list_edges, mrr_info,
+                       pick_front, window)
+
+STYLES = ["auto", "heritage_brick", "modern_shed", "sawtooth_works"]
+VNAMES = ["brick_mill_heritage", "sawtooth_works", "modern_shed_loading_docks", "brick_warehouse_water_tank"]
+AUTO_STYLE = ["heritage_brick", "sawtooth_works", "modern_shed", "heritage_brick"]
 
 
 class IndustrialBuilding(BuildingBase):
@@ -25,44 +35,282 @@ class IndustrialBuilding(BuildingBase):
     svg_color = "#8f9aa6"
     sample_scale = 2.5
     front_prefers = "long"
+    variant_count = 4
+    variant_names = VNAMES
 
+    def extra_params(self):
+        return [Param("style", str, "auto", "heritage_brick | modern_shed | sawtooth_works (auto: by levels / variant)",
+                      choices=STYLES, from_svg=True)]
+
+    def randomize(self, svg_params, rng):
+        out = super().randomize(svg_params, rng)
+        if "style" not in svg_params:
+            out["style"] = "auto"
+        return out
+
+    def resolved_style(self, variant, h):
+        sty = getattr(self, "style_now", "auto")
+        if sty not in STYLES[1:]:
+            sty = "heritage_brick" if (self.levels >= 5 or h >= 20) else AUTO_STYLE[variant % 4]
+        return sty
+
+    def build(self, params, variant, rng):
+        self.style_now = params.get("style", "auto")
+        lv = int(params.get("levels") or 0)
+        h = float(params["height"])
+        if lv >= 5 and self.resolved_style_levels(lv, h) == "heritage_brick" and h < lv * 3.6:
+            params = dict(params, height=lv * 4.1)
+        return super().build(params, variant, rng)
+
+    def resolved_style_levels(self, lv, h):
+        sty = getattr(self, "style_now", "auto")
+        if sty in STYLES[1:]:
+            return sty
+        return "heritage_brick" if lv >= 5 or h >= 20 else "x"
+
+    # ------------------------------------------------------------------ style
     def style(self, poly, variant, rng):
         c = hex_color
         base = int(poly.area * 10) % 5
-        if variant == 2 and rng.random() < 0.5:
-            wall = c(palette.CONCRETE[base % 3])
+        sty = self.sty
+        if sty == "modern_shed":
+            wall = c(["#9aa6b0", "#b8b2a4", "#a9b0b4"][variant % 3])
+        elif sty == "heritage_brick" and not (variant == 3):
+            wall = c(["#9a4a36", "#8d4533", "#a0503a", "#8a4636", "#94483a"][(base + variant) % 5])
         else:
             wall = c(palette.BRICK_FACTORY[(base + variant * 2) % 5])
-        wall = shade(wall, rng.uniform(0.96, 1.04))
-        stone = c(palette.TRIM_STONE)
-        return Style(wall=wall, trim=stone, cornice=stone, frame=c("#e9dfc6") if variant != 1 else c("#7c8a96"),
-                     parapet=shade(wall, 0.9), plinth=shade(wall, 0.6), roof=c((palette.ROOFS_BIG if poly.area > 1200 else palette.ROOFS_BIG + palette.ROOFS_COOL[:2] + palette.ROOFS_WARM[:2])[(base + variant * 3) % (3 if poly.area > 1200 else 7)]),
-                     glass=c(palette.GLASS[variant % 3]), glass_alt=c(palette.GLASS_WARM), door=c("#4a4a52"))
+        wall = shade(wall, rng.uniform(0.97, 1.03))
+        stone = c(palette.LIMESTONE_WARM[0]) if sty == "heritage_brick" else c(palette.TRIM_STONE)
+        frame = {"heritage_brick": c("#d9d4c0"), "sawtooth_works": c("#e9dfc6"), "modern_shed": c("#707a84")}[sty]
+        return Style(wall=wall, trim=stone, cornice=stone, frame=frame,
+                     parapet=shade(wall, 0.9), plinth=shade(wall, 0.6) if sty != "heritage_brick" else c("#9b9588"),
+                     roof=c(["#5d5a58", "#625e5b", "#585a5e"][(base + variant) % 3]) if sty == "heritage_brick" else c(palette.ROOFS_BIG[(base + variant * 3) % 6]),
+                     glass=c("#26364a") if sty == "heritage_brick" else c(palette.GLASS[variant % 3]),
+                     glass_alt=c(palette.GLASS_WARM) if sty != "heritage_brick" else None, door=c("#4a4a52"),
+                     sty=sty)
 
     def floor_count(self, h):
-        return max(1, round(h / 4.2))
+        return max(1, round(h / (4.1 if self.sty == "heritage_brick" else 4.2)))
 
+    def pick_floors(self, h):
+        if self.sty == "heritage_brick" and self.levels:
+            return max(1, min(24, self.levels))
+        return self.floor_count(h)
+
+    # ------------------------------------------------------------------ build driver
+    def build_detailed(self, poly, h, variant, rng):
+        self.sty = self.resolved_style(variant, h)
+        self.ph = None
+        self.ph_h = 0.0
+        main = poly
+        if self.sty == "heritage_brick" and poly.area > 1100:
+            try:
+                main, self.ph = self.split_powerhouse(poly)
+            except Exception:
+                main, self.ph = poly, None
+        if self.ph is not None:
+            self.ph_h = 2 * h / max(1, self.pick_floors(h))
+        self.orig = poly
+        return super().build_detailed(main, h, variant, rng)
+
+    def split_powerhouse(self, poly):
+        """Cut a corner block (the powerhouse) off the footprint: (main, powerhouse) or (poly, None)."""
+        edges = list_edges(Polygon(poly.exterior))
+        n = len(edges)
+        best, best_score = None, 0.0
+        for i, e in enumerate(edges):  # vertex between edge i (arrives) and edge i+1 (leaves) = e.b
+            nx = edges[(i + 1) % n]
+            if e.L < 18 or nx.L < 18:
+                continue
+            cross = e.t[0] * nx.t[1] - e.t[1] * nx.t[0]
+            if cross < 0.5:  # CCW polygon: left turn > 30 deg = convex corner
+                continue
+            score = min(e.L, nx.L)
+            if score > best_score:
+                best, best_score = (e, nx), score
+        if best is None:
+            return poly, None
+        e, nx = best
+        V = e.b
+        d1 = nx.t
+        d2 = (-e.t[0], -e.t[1])
+        A, B = min(15.0, nx.L - 4), min(13.0, e.L - 4)
+        quad = Polygon([V, (V[0] + d1[0] * A, V[1] + d1[1] * A),
+                        (V[0] + d1[0] * A + d2[0] * B, V[1] + d1[1] * A + d2[1] * B),
+                        (V[0] + d2[0] * B, V[1] + d2[1] * B)])
+        ph = poly.intersection(quad)
+        main = poly.difference(quad.buffer(0.01))
+        if ph.geom_type != "Polygon" or ph.area < 60 or main.is_empty:
+            return poly, None
+        if main.geom_type != "Polygon":
+            main = max(main.geoms, key=lambda g: g.area)
+        if main.area < poly.area * 0.5:
+            return poly, None
+        return orient(main.simplify(0.05), 1.0), orient(ph.simplify(0.05), 1.0)
+
+    # ------------------------------------------------------------------ body
+    def body(self, ctx, parts, b):
+        super().body(ctx, parts, b)
+        if self.ph is not None:
+            st = ctx.st
+            for s in extrude_geom(self.ph.buffer(0.12, join_style=2), 0, 0.7):
+                parts.append(Part(s, st.plinth))
+            for s in extrude_geom(self.ph, 0.7, self.ph_h):
+                parts.append(Part(s, st.wall))
+
+    # ------------------------------------------------------------------ facade
     def facade(self, ctx, parts, b):
+        if ctx.st.sty == "heritage_brick":
+            self.heritage_facade(ctx, parts, b)
+        elif ctx.st.sty == "modern_shed":
+            self.shed_facade(ctx, b)
+        else:
+            self.works_facade(ctx, b)
+
+    def cut_edge(self, e):
+        if self.ph is None:
+            return False
+        mid = ((e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2)
+        from shapely.geometry import Point
+        p = Point(mid)
+        return p.distance(self.ph.exterior) < 0.2 and p.distance(self.orig.boundary) > 0.5
+
+    def heritage_facade(self, ctx, parts, b):
+        st, h, rng = ctx.st, ctx.h, ctx.rng
+        floors = ctx.floors
+        hf = h / floors
+        total = sum(e.L for e in ctx.edges if e.L >= 3)
+        pitch = max(3.7, total * floors / 980.0)
+        for e in ctx.edges:
+            if e.L < 3:
+                continue
+            z_min = self.ph_h if self.cut_edge(e) else 0.0
+            self.heritage_edge(b, e, st, h, floors, pitch, z_min=z_min)
+        self.entrance(ctx, b)
+        if self.ph is not None:
+            for e in list_edges(self.ph):
+                mid = ((e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2)
+                from shapely.geometry import Point
+                if e.L < 3 or Point(mid).distance(self.orig.boundary) > 0.3:
+                    continue  # only the walls that are really outside
+                self.heritage_edge(b, e, st, self.ph_h, 2, pitch, caps=False)
+
+    def heritage_edge(self, b, e, st, h, floors, pitch, z_min=0.0, caps=True):
+        L = e.L
+        pw = 0.9
+        hf = h / floors
+        base_h = min(hf, 4.6)
+        o = edge_point(e, 0)
+        t, n = e.t, e.n
+        wall, stone = st.wall, st.trim
+        if z_min <= 0:  # rusticated stone base
+            b.box(o, t, n, 0, L, -0.02, 0.14, 0, base_h, stone)
+            g = shade(stone, 0.78)
+            z = 0.55
+            while z < base_h - 0.2:
+                b.quad(o, t, n, 0, L, 0.145, z, z + 0.05, g)
+                z += 0.6
+            b.box(o, t, n, 0, L, -0.02, 0.26, base_h, base_h + 0.25, stone)  # string course
+        nb = max(1, round((L - pw) / pitch))
+        bay = (L - pw) / nb
+        pier = shade(wall, 1.08)
+        span = shade(wall, 0.9)
+        zt = h - 0.8
+        z_start = max(base_h + 0.25, z_min)
+        for i in range(nb + 1):  # piers
+            s = pw / 2 + i * bay
+            b.box(o, t, n, s - pw / 2, s + pw / 2, -0.02, 0.2, z_start, zt, pier)
+            if caps and zt > 5:  # Art Deco stepped caps at the cornice line
+                b.box(o, t, n, s - pw / 2 - 0.2, s + pw / 2 + 0.2, -0.02, 0.32, zt - 0.55, zt - 0.15, stone)
+                b.box(o, t, n, s - pw / 2 + 0.05, s + pw / 2 - 0.05, 0.0, 0.36, zt - 0.15, zt + 0.5, shade(stone, 1.06))
+        ow = bay - pw - 0.2
+        for fl in range(floors):
+            zf = fl * hf
+            if zf + hf <= z_min + 0.01:
+                continue
+            if fl == 0:
+                z0, z1 = 0.95, base_h - 0.55
+            else:
+                z0, z1 = zf + 0.85, zf + hf - 0.45
+                b.box(o, t, n, 0, L, -0.02, 0.1, zf - 0.12, zf + 0.5, span)  # spandrel band
+            if z1 - z0 < 0.8 or z0 < z_min:
+                continue
+            for i in range(nb):
+                s = pw / 2 + bay * (i + 0.5)
+                # frame quad then 3x2 dark panes on top
+                b.quad(o, t, n, s - ow / 2, s + ow / 2, 0.035, z0, z1, st.frame)
+                pw3 = (ow - 0.16) / 3
+                ph2 = (z1 - z0 - 0.12) / 2
+                for ix in range(3):
+                    for iz in range(2):
+                        b.quad(o, t, n, s - ow / 2 + 0.04 + ix * (pw3 + 0.04), s - ow / 2 + 0.04 + ix * (pw3 + 0.04) + pw3,
+                               0.05, z0 + 0.04 + iz * (ph2 + 0.04), z0 + 0.04 + iz * (ph2 + 0.04) + ph2, st.glass)
+            # window sills in stone
+            if fl > 0:
+                for i in range(nb):
+                    s = pw / 2 + bay * (i + 0.5)
+                    b.box(o, t, n, s - ow / 2 - 0.1, s + ow / 2 + 0.1, 0.0, 0.18, z0 - 0.12, z0, stone)
+
+    def entrance(self, ctx, b):
+        e = ctx.front
+        if e.L < 12:
+            return
+        st = ctx.st
+        s = e.L / 2
+        o = edge_point(e, s)
+        t, n = e.t, e.n
+        base = min(ctx.hf, 4.6)
+        b.box(o, t, n, -2.5, 2.5, -0.05, 0.6, 0, base + 1.4, shade(st.trim, 1.05))
+        b.box(o, t, n, -2.8, 2.8, -0.05, 0.8, base + 1.4, base + 1.9, st.trim)
+        b.quad(o, t, n, -1.5, 1.5, 0.62, 0.0, base - 0.4, hex_color("#2b2f3a"))
+        b.quad(o, t, n, -0.04, 0.04, 0.64, 0.0, base - 0.4, hex_color("#c9b16a"))
+        for k in range(3):  # steps
+            b.box(o, t, n, -2.2 - k * 0.2, 2.2 + k * 0.2, 0.6, 1.0 + 0.4 * (3 - k), 0, 0.2 * (k + 1), st.trim)
+
+    # modern shed ------------------------------------------------------------------
+    def shed_facade(self, ctx, b):
+        st, h, rng = ctx.st, ctx.h, ctx.rng
+        tones = [st.wall, shade(st.wall, 0.92), shade(st.wall, 1.05)]
+        total = sum(e.L for e in ctx.edges)
+        stripe = max(1.0, total / 600.0)
+        dock = hex_color("#3a3f4a")
+        for e in ctx.edges:
+            if e.L < 1.0:
+                continue
+            o = edge_point(e, 0)
+            n = max(1, int(e.L / stripe))
+            w = e.L / n
+            for i in range(n):
+                b.quad(o, e.t, e.n, i * w, (i + 1) * w, 0.015, 0.7, h - 0.5, tones[(i * 5 + i // 4) % 3])
+            b.box(o, e.t, e.n, 0, e.L, -0.02, 0.12, 0, 0.9, shade(st.wall, 0.6))
+            if e.L > 12:
+                k = max(1, int((e.L - 4) / 12))
+                for j in range(k):  # loading dock doors with bumper + canopy
+                    s = 3.0 + (e.L - 6.0) * (j + 0.5) / k
+                    b.box(o, e.t, e.n, s - 1.8, s + 1.8, -0.05, 0.3, 0.9, 4.0, hex_color("#c9c9cf"))
+                    b.quad(o, e.t, e.n, s - 1.5, s + 1.5, 0.32, 1.0, 3.8, dock)
+                    b.box(o, e.t, e.n, s - 2.0, s + 2.0, -0.05, 1.6, 4.1, 4.3, hex_color("#5b6270"))
+                    b.box(o, e.t, e.n, s - 1.8, s + 1.8, 0.3, 1.0, 0.0, 1.1, hex_color("#8f8d88"))
+            if e.L > 6 and h > 6:  # ribbon window band
+                b.quad(o, e.t, e.n, 1.0, e.L - 1.0, 0.03, h - 2.3, h - 1.0, st.glass)
+
+    def works_facade(self, ctx, b):
         st, hf, rng = ctx.st, ctx.hf, ctx.rng
-        wh = min(3.2, hf * 0.68)
-        w = 1.8
-        # window budget: grow the pitch on huge walls
-        total_len = sum(e.L for e in ctx.edges if e.L >= 4)
-        pitch = max(3.9, total_len * ctx.floors / 200)
+        wh = min(3.4, hf * 0.7)
+        total = sum(e.L for e in ctx.edges if e.L >= 4)
+        pitch = max(3.9, total * ctx.floors / 200)
         for e in ctx.edges:
             if e.L < 4:
                 continue
-            centers = bay_centers(e.L, pitch, w + 0.6, margin=1.2, max_n=200)
+            centers = bay_centers(e.L, pitch, 2.4, margin=1.2, max_n=200)
             for fl in range(ctx.floors):
                 z0 = fl * hf + (1.0 if fl == 0 else (hf - wh) / 2 + 0.2)
                 zh = min(wh, hf - 1.4) if fl == 0 else wh
                 for s in centers:
-                    window(b, e, s, z0, w, zh, st, border=0.3, sill=False, mullion=True, rng=rng)
-            # belt courses
+                    window(b, e, s, z0, 1.8, zh, st, border=0.3, sill=True, mullion=True, rng=rng, lintel=True)
             o = edge_point(e, e.L / 2)
             for fl in range(1, ctx.floors):
                 b.box(o, e.t, e.n, -e.L / 2, e.L / 2, -0.05, 0.14, fl * hf - 0.2, fl * hf + 0.15, st.trim)
-        # big loading door on the front
         if ctx.front.L > 8:
             e = ctx.front
             s = e.L / 2 if ctx.variant != 1 else e.L * 0.3
@@ -70,23 +318,83 @@ class IndustrialBuilding(BuildingBase):
             b.box(o, e.t, e.n, -1.7, 1.7, -0.1, 0.3, 0.7, 4.0, st.trim)
             b.quad(o, e.t, e.n, -1.4, 1.4, 0.32, 0.7, 3.8, hex_color("#4a4f5a"))
 
+    # ------------------------------------------------------------------ roof
     def roof(self, ctx, parts, b):
         st, poly, h, v = ctx.st, ctx.poly, ctx.h, ctx.variant
+        sty = st.sty
         info = mrr_info(poly)
-        saw = v == 1 and info is not None and info[5] > 0.9 and min(info[3], info[4]) > 8
-        self.flat_roof(ctx, parts, cornice=0.6, parapet=0.9 if not saw else 0.5)
+        saw = sty == "sawtooth_works" and info is not None and info[5] > 0.88 and min(info[3], info[4]) > 8
+        self.flat_roof(ctx, parts, cornice=0.8 if sty == "heritage_brick" else 0.6,
+                       parapet=1.1 if sty == "heritage_brick" else (0.9 if not saw else 0.5))
+        if self.ph is not None:
+            self.ph_roof(ctx, parts, b)
         if saw:
             self.sawtooth(ctx, b, info)
+        elif sty == "heritage_brick":
+            self.penthouses(ctx, parts, b)
         else:
             self.roof_boxes(ctx, parts, b)
             self.roof_units(ctx, b, pitch=13.0, max_n=40)
-        if v == 2 or (v == 0 and poly.area > 500) or (v == 1 and not saw and poly.area > 300):
-            self.stack_or_tank(ctx, parts, b, tank=(v != 0))
+        if sty == "sawtooth_works" and not saw and poly.area > 300:
+            self.stack_or_tank(ctx, parts, b, tank=True)
+        elif sty == "heritage_brick" and v == 3 and poly.area > 150:
+            self.stack_or_tank(ctx, parts, b, tank=True)
+        elif sty == "heritage_brick" and self.ph is None and poly.area > 500 and ctx.floors < 5:
+            self.stack_or_tank(ctx, parts, b, tank=False)
+
+    def ph_roof(self, ctx, parts, b):
+        st, ph, hp = ctx.st, self.ph, self.ph_h
+        for s in extrude_geom(ph.buffer(0.3, join_style=2, mitre_limit=2.5), hp - 0.7, hp):
+            parts.append(Part(s, st.cornice))
+        inner = ph.buffer(-0.35, join_style=2)
+        for s in extrude_geom(inner, hp, hp + 0.12):
+            parts.append(Part(s, st.roof))
+        # round brick chimney, truncated, with bands
+        inn = ph.buffer(-4.0)
+        if inn.is_empty:
+            return
+        p = inn.representative_point()
+        ctop = ctx.h * 0.92
+        brick = shade(st.wall, 1.02)
+        cx, cy = p.x, p.y
+        b.column((cx, cy), 2.6, 2.4, 0.0, hp, st.trim, n=16)  # square-ish stone foot -> round
+        b.column((cx, cy), 1.95, 1.2, hp, ctop, brick, n=16)
+        for frac in (0.35, 0.65, 0.9):
+            z = hp + (ctop - hp) * frac
+            r = 1.95 + (1.2 - 1.95) * frac
+            b.column((cx, cy), r + 0.18, r + 0.18, z, z + 0.35, shade(st.trim, 0.9), n=16)
+        b.column((cx, cy), 1.38, 1.38, ctop, ctop + 0.5, shade(st.trim, 0.8), n=16)  # truncated top cap
+        b.column((cx, cy), 0.8, 0.8, ctop + 0.5, ctop + 0.55, hex_color("#2b2b30"), n=12)
+
+    def penthouses(self, ctx, parts, b):
+        """Elevator boxes / stair towers / HVAC on a heritage flat roof."""
+        poly, h, rng, st = ctx.poly, ctx.h, ctx.rng, ctx.st
+        inner = poly.buffer(-5.0)
+        if inner.is_empty:
+            return
+        x0, y0, x1, y1 = inner.bounds
+        step = 26.0
+        while (x1 - x0) / step * (y1 - y0) / step > 14:
+            step *= 1.3
+        brick = shade(st.wall, 0.95)
+        n = 0
+        x = x0 + step / 2
+        while x < x1 and n < 14:
+            y = y0 + step / 2
+            while y < y1 and n < 14:
+                sx, sy = rng.uniform(5.0, 8.0), rng.uniform(4.0, 6.0)
+                if inner.contains(sbox(x - sx / 2, y - sy / 2, x + sx / 2, y + sy / 2)):
+                    hh = rng.uniform(3.0, 4.2)
+                    b.box((x, y), (1, 0), (0, 1), -sx / 2, sx / 2, -sy / 2, sy / 2, h + 0.1, h + hh, brick)
+                    b.box((x, y), (1, 0), (0, 1), -sx / 2 - 0.25, sx / 2 + 0.25, -sy / 2 - 0.25, sy / 2 + 0.25, h + hh, h + hh + 0.3, st.trim)
+                    n += 1
+                y += step
+            x += step
+        self.roof_units(ctx, b, pitch=22.0, max_n=20)
 
     def sawtooth(self, ctx, b, info):
         st, h = ctx.st, ctx.h
         (cx, cy), ul, us, L, S, _ = info
-        # teeth repeat along the long axis, ridges run along the short axis
         pitch = 4.5 if L > 18 else 3.5
         n = max(2, int((L - 1.5) / pitch))
         pitch = (L - 1.5) / n
@@ -94,7 +402,6 @@ class IndustrialBuilding(BuildingBase):
         origin = (cx - ul[0] * (L - 1.5) / 2, cy - ul[1] * (L - 1.5) / 2)
         for i in range(n):
             o = (origin[0] + ul[0] * pitch * i, origin[1] + ul[1] * pitch * i)
-            # vertical glazed face at a=0, slope falls to a=pitch
             b.prism(o, ul, us, [(0, h + 0.1), (0, h + 0.1 + hs), (pitch, h + 0.1)], -(S / 2 - 0.9), S / 2 - 0.9,
                     hex_color("#6c7c8c"))
             b.quad(o, us, (-ul[0], -ul[1]), -(S / 2 - 1.0), S / 2 - 1.0, -0.02, h + 0.4, h + 0.1 + hs - 0.1,
@@ -105,11 +412,9 @@ class IndustrialBuilding(BuildingBase):
         if poly.area < 60:
             return
         if poly.area > 300:  # grid of skylights: gives the big roofs some scale
-            from shapely.geometry import box as sbox
             inner = poly.buffer(-3.0)
             x0, y0, x1, y1 = poly.bounds
             sky = hex_color("#a8d4ea")
-            count = 0
             step_x, step_y = 9.0, 7.0
             while (x1 - x0) / step_x * (y1 - y0) / step_y > 45:
                 step_x *= 1.3
@@ -120,7 +425,6 @@ class IndustrialBuilding(BuildingBase):
                 while y < y1:
                     if not inner.is_empty and inner.contains(sbox(x - 1.6, y - 1.2, x + 1.6, y + 1.2)):
                         b.box((x, y), (1, 0), (0, 1), -1.5, 1.5, -1.0, 1.0, h + 0.1, h + 0.6, sky)
-                        count += 1
                     y += step_y
                 x += step_x
         for _ in range(2 if poly.area < 400 else 3):
@@ -134,20 +438,18 @@ class IndustrialBuilding(BuildingBase):
         inner = poly.buffer(-2.5)
         if inner.is_empty:
             return
-        pts = [inner.representative_point(), inner.centroid]
-        p = pts[0] if ctx.variant != 2 else (pts[1] if inner.contains(pts[1]) else pts[0])
+        p = inner.representative_point()
         if tank:
-            # water tank on four legs
             x, y = p.x, p.y
             for dx in (-0.9, 0.9):
                 for dy in (-0.9, 0.9):
                     b.box((x + dx, y + dy), (1, 0), (0, 1), -0.12, 0.12, -0.12, 0.12, h + 0.1, h + 2.3, hex_color(palette.IRON))
-            parts.append(Part(cylinder(1.5, 2.2, (x, y, h + 2.3)), hex_color("#9b6a45")))
-            parts.append(Part(cone(1.6, 0.05, 1.0, (x, y, h + 4.5)), hex_color("#6a4a35")))
+            b.column((x, y), 1.5, 1.5, h + 2.3, h + 4.5, hex_color("#9b6a45"), n=14, bottom=True)
+            b.column((x, y), 1.6, 0.05, h + 4.5, h + 5.5, hex_color("#6a4a35"), n=14)
         else:
             ch = 8 + 0.4 * min(h, 20)
-            parts.append(Part(cone(1.1, 0.75, ch, (p.x, p.y, h + 0.1)), hex_color("#9a4a38")))
-            parts.append(Part(cylinder(0.95, 0.5, (p.x, p.y, h + 0.1 + ch)), hex_color("#4a3a35")))
+            b.column((p.x, p.y), 1.1, 0.75, h + 0.1, h + 0.1 + ch, hex_color("#9a4a38"), n=12)
+            b.column((p.x, p.y), 0.95, 0.95, h + 0.1 + ch, h + 0.6 + ch, hex_color("#4a3a35"), n=12)
 
 
 if __name__ == "__main__":

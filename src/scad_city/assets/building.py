@@ -37,6 +37,8 @@ def classify(tags: dict) -> str | None:
     b = tags.get("building")
     if not b or b == "no":
         return None
+    if b == "silo" or tags.get("man_made") == "silo":
+        return "silo"
     text = " ".join([b, tags.get("amenity", ""), tags.get("shop", ""), tags.get("office", ""),
                      tags.get("man_made", ""), tags.get("name", "")]).lower()
     if tags.get("amenity") in ("place_of_worship", "townhall", "school", "library", "fire_station",
@@ -44,7 +46,8 @@ def classify(tags: dict) -> str | None:
             or b in ("church", "cathedral", "chapel", "civic", "public", "school", "hospital",
                      "government", "religious", "temple", "mosque", "synagogue"):
         return "building_civic"
-    if b in ("industrial", "warehouse", "manufacture", "factory", "hangar") or "industr" in text:
+    if b in ("industrial", "warehouse", "manufacture", "factory", "hangar") or "industr" in text \
+            or "nordelec" in text or "northern electric" in text:
         return "building_industrial"
     if b in ("commercial", "retail", "office", "supermarket", "kiosk", "hotel") \
             or tags.get("shop") or tags.get("office"):
@@ -167,6 +170,50 @@ class Builder:
         faces += [[i, (i + 1) % k, k + (i + 1) % k, k + i] for i in range(k)]
         self.solid(pts, faces, color)
 
+    def poly(self, pts, color, up=None):
+        """Single-sided polygon; with `up` True/False the winding is fixed so the normal points up/down."""
+        if up is not None:
+            n = _cross(_sub(pts[1], pts[0]), _sub(pts[2], pts[0]))
+            if (n[2] > 0) != up:
+                pts = list(reversed(pts))
+        self._r(color).poly(pts)
+
+    def column(self, c, r0, r1, z0, z1, color, n=8, rot=0.0, bottom=False):
+        """Round column / frustum (n-gon) centered on 2D point c."""
+        pts = []
+        for z, r in ((z0, r0), (z1, r1)):
+            for i in range(n):
+                a = rot + 2 * math.pi * i / n
+                pts.append((c[0] + r * math.cos(a), c[1] + r * math.sin(a), z))
+        faces = [[i, (i + 1) % n, n + (i + 1) % n, n + i] for i in range(n)]
+        if r1 > 1e-6:
+            faces.append(list(range(n, 2 * n)))
+        if bottom:
+            faces.append(list(range(n)))
+        self.solid(pts, faces, color)
+
+    def bar(self, p0, p1, w, color, wz=None, ends=True):
+        """Square-section rod between two 3D points (w across, wz vertical thickness)."""
+        d = _sub(p1, p0)
+        L = math.sqrt(d[0] ** 2 + d[1] ** 2 + d[2] ** 2)
+        if L < 1e-6:
+            return
+        d = (d[0] / L, d[1] / L, d[2] / L)
+        up = (0.0, 0.0, 1.0) if abs(d[2]) < 0.95 else (1.0, 0.0, 0.0)
+        u = _cross(d, up)
+        ul = math.sqrt(u[0] ** 2 + u[1] ** 2 + u[2] ** 2)
+        u = (u[0] / ul, u[1] / ul, u[2] / ul)
+        v = _cross(u, d)
+        hw, hv = w / 2, (wz if wz is not None else w) / 2
+        pts = []
+        for p in (p0, p1):
+            for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                pts.append(tuple(p[k] + u[k] * hw * su + v[k] * hv * sv for k in range(3)))
+        faces = [[i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i] for i in range(4)]
+        if ends:
+            faces += [[0, 1, 2, 3], [4, 5, 6, 7]]
+        self.solid(pts, faces, color)
+
     def pyramid(self, base, apex, color):
         faces = [[0, 1, 2, 3]] + [[i, (i + 1) % 4, 4] for i in range(4)]
         self.solid(list(base) + [apex], faces, color)
@@ -273,7 +320,7 @@ class Ctx:
         self.win_budget = 260  # max windows per building (keeps huge factories bounded)
 
 
-def window(b, e, s, z0, w, h, st, border=0.22, sill=True, mullion=True, rng=None, depth=0.3):
+def window(b, e, s, z0, w, h, st, border=0.22, sill=True, mullion=True, rng=None, depth=0.3, lintel=False):
     """Framed window centered at distance s along edge e, bottom at z0. Proud of the wall."""
     o = edge_point(e, s)
     t, n = e.t, e.n
@@ -288,6 +335,8 @@ def window(b, e, s, z0, w, h, st, border=0.22, sill=True, mullion=True, rng=None
         b.quad(o, t, n, -w / 2, w / 2, depth + 0.04, z0 + h * 0.5 - 0.06, z0 + h * 0.5 + 0.06, st.frame)
     if sill:
         b.box(o, t, n, -hw - 0.15, hw + 0.15, -0.1, depth + 0.28, z0 - border - 0.22, z0 - border, st.trim)
+    if lintel:
+        b.box(o, t, n, -hw - 0.2, hw + 0.2, -0.1, depth + 0.2, z0 + h + border, z0 + h + border + 0.24, st.trim)
 
 
 def door(b, e, s, w, h, st, z0=0.0, color=None, border=0.25):
@@ -296,6 +345,118 @@ def door(b, e, s, w, h, st, z0=0.0, color=None, border=0.25):
     hw = w / 2 + border
     b.box(o, t, n, -hw, hw, -0.1, 0.35, z0, z0 + h + border, st.trim)
     b.quad(o, t, n, -w / 2, w / 2, 0.37, z0, z0 + h, color or st.door)
+
+
+def _pt(o, u, v):
+    return lambda a, w, z: (o[0] + u[0] * a + v[0] * w, o[1] + u[1] * a + v[1] * w, z)
+
+
+def iron_flight(b, o, u, v, n, run, rise, z0, width, color, tread=None, rail_sides=(1.0,), rail_h=0.95,
+                baluster_every=1):
+    """Open wrought-iron straight flight. Local frame: o origin (2D), u = ascent direction,
+    v = side direction; the flight spans w in [0, width]. `n` steps of `run` x `rise`;
+    first tread top at z0 + rise. Railings on the sides given as 0.0 / 1.0 (fractions of width)."""
+    P = _pt(o, u, v)
+    tread = tread or shade(color, 1.25)
+    for i in range(n):
+        top = z0 + (i + 1) * rise
+        b.box(P(i * run, 0, 0), u, v, 0, run + 0.01, 0, width, top - 0.07, top, tread)
+    L = n * run
+    # stringers: slanted plates under the treads
+    for w in (0.0, width - 0.05):
+        b.prism(P(0, w, 0), u, v, [(0, z0 + rise - 0.25), (L, z0 + n * rise - 0.25), (L, z0 + n * rise - 0.06),
+                                   (0, z0 + rise - 0.06)], 0, 0.05, color)
+    for f in rail_sides:
+        w = f * (width - 0.04) + 0.02
+        for i in range(0, n, baluster_every):
+            top = z0 + (i + 1) * rise
+            a = (i + 0.5) * run
+            b.box(P(a, w, 0), u, v, -0.02, 0.02, -0.02, 0.02, top, top + rail_h - 0.06, color)
+        b.bar(P(0, w, z0 + rise + rail_h), P(L, w, z0 + n * rise + rail_h), 0.07, color, 0.05)
+        b.bar(P(0, w, z0 + rise + 0.3), P(L, w, z0 + n * rise + 0.3), 0.04, color, 0.03)
+        for a in (0.1, L - 0.1):
+            zt = z0 + rise + a / run * rise
+            b.box(P(a, w, 0), u, v, -0.04, 0.04, -0.04, 0.04, zt, zt + rail_h + 0.05, color)
+
+
+def iron_spiral(b, c, o, u, v, R, n, rise, z0, a_start, a_end, color, rail_h=0.95, tread=None):
+    """Helical iron stair around the axis `c=(a, w)` in frame (o,u,v): steps sweep the angle from
+    a_start to a_end (degrees, measured in the (u, v) plane), climbing from z0."""
+    P = _pt(o, u, v)
+    tread = tread or shade(color, 1.25)
+    ca, cw = c
+    r_in = 0.16
+    prev_top = None
+    ang = [math.radians(a_start + (a_end - a_start) * i / n) for i in range(n + 1)]
+    for i in range(n):
+        z1 = z0 + (i + 1) * rise
+        a0, a1 = ang[i], ang[i + 1]
+        pts = []
+        for z in (z1 - 0.07, z1):
+            for a in (a0, a1):
+                for r in (r_in, R):
+                    pts.append(P(ca + r * math.cos(a), cw + r * math.sin(a), z))
+        # order: z-low: (a0,rin),(a0,R),(a1,rin),(a1,R) ; z-high same
+        faces = [[4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5], [0, 1, 3, 2]]
+        b.solid(pts, faces, tread)
+        am = (a0 + a1) / 2
+        for aa in (a0 + (a1 - a0) * 0.25, a0 + (a1 - a0) * 0.75):
+            x, y = ca + (R - 0.04) * math.cos(aa), cw + (R - 0.04) * math.sin(aa)
+            b.box(P(x, y, 0), u, v, -0.02, 0.02, -0.02, 0.02, z1, z1 + rail_h - 0.05, color)
+        # handrail segment
+        z_a, z_b = z0 + i * rise + rail_h + rise, z1 + rail_h
+        b.bar(P(ca + (R - 0.04) * math.cos(a0), cw + (R - 0.04) * math.sin(a0), z_a),
+              P(ca + (R - 0.04) * math.cos(a1), cw + (R - 0.04) * math.sin(a1), z_b), 0.07, color, 0.05)
+    zt = z0 + n * rise + rail_h
+    b.column(P(ca, cw, 0)[:2], 0.1, 0.1, z0, zt, color, n=6)
+
+
+def iron_rail(b, o, t, nrm, s0, s1, r0, r1, z, color, h=0.95, sides=("front", "left", "right"), gap=0.22):
+    """Balcony railing on the rectangle s in [s0,s1], r in [r0,r1] (r = outward), standing at height z."""
+    P = _pt(o, t, nrm)
+
+    def run(pa, pb):
+        L = math.hypot(pb[0] - pa[0], pb[1] - pa[1])
+        k = max(1, int(L / gap))
+        for i in range(k + 1):
+            f = i / k
+            x, y = pa[0] + (pb[0] - pa[0]) * f, pa[1] + (pb[1] - pa[1]) * f
+            b.box((x, y), t, nrm, -0.015, 0.015, -0.015, 0.015, z, z + h, color)
+        b.bar((pa[0], pa[1], z + h), (pb[0], pb[1], z + h), 0.06, color, 0.05)
+        b.bar((pa[0], pa[1], z + 0.12), (pb[0], pb[1], z + 0.12), 0.04, color, 0.04)
+
+    pf0, pf1 = P(s0, r1, 0), P(s1, r1, 0)
+    if "front" in sides:
+        run(pf0, pf1)
+    if "left" in sides:
+        run(P(s0, r0, 0), pf0)
+    if "right" in sides:
+        run(pf1, P(s1, r0, 0))
+
+
+def brick_patches(b, e, st, rng, count, z_lo, z_hi, base, spread=0.07):
+    """Random slightly different brick-colored patches on a facade (2 triangles each)."""
+    if count <= 0 or e.L < 1.5:
+        return
+    o = edge_point(e, 0)
+    for _ in range(count):
+        s = rng.uniform(0.2, e.L - 0.2)
+        z = rng.uniform(z_lo, z_hi)
+        w, hh = rng.uniform(0.35, 1.1), rng.uniform(0.2, 0.55)
+        c = shade(base, 1 + rng.uniform(-spread, spread))
+        b.quad(o, e.t, e.n, s, min(e.L - 0.05, s + w), 0.012, z, z + hh, c)
+
+
+def brackets(b, e, st, h, depth=0.55, pitch=0.9, color=None, z_drop=0.95, margin=0.4):
+    """Cornice brackets under the roof line along edge e (wide at the wall, tapering outward)."""
+    n = max(0, int((e.L - 2 * margin) / pitch))
+    if n < 1:
+        return
+    o = edge_point(e, 0)
+    pitch = (e.L - 2 * margin) / n
+    for i in range(n + 1):
+        s = margin + pitch * i
+        b.prism(o, e.n, e.t, [(0.0, h - 0.5), (depth, h - 0.5), (0.0, h - 0.5 - z_drop)], s - 0.08, s + 0.08, color or st.trim)
 
 
 class BuildingBase(AssetType):
@@ -313,7 +474,14 @@ class BuildingBase(AssetType):
 
     def __init__(self):
         self.params = [Param("height", float, sum(self.height_range) / 2, "Wall height in meters",
-                             range=self.height_range, from_svg=True)]
+                             range=self.height_range, from_svg=True),
+                       Param("levels", int, 0, "Number of storeys (0 = derive from height)", from_svg=True)]
+        self.params += self.extra_params()
+
+    variant_names: list[str] = []
+
+    def extra_params(self) -> list[Param]:
+        return []
 
     def overpass(self):
         return ['way["building"]', 'relation["building"]']
@@ -322,8 +490,14 @@ class BuildingBase(AssetType):
         return classify(tags) == self.name
 
     def svg_params(self, tags):
+        out = {}
         h = parse_height(tags)
-        return {"height": h} if h else {}
+        if h:
+            out["height"] = h
+        m = re.match(r"\s*(\d+)", tags.get("building:levels", ""))
+        if m:
+            out["levels"] = int(m.group(1))
+        return out
 
     def to_svg(self, el, osm, proj):
         shapes = super().to_svg(el, osm, proj)
@@ -343,9 +517,14 @@ class BuildingBase(AssetType):
     def floor_count(self, h: float) -> int:
         return max(1, round(h / 3.3))
 
+    def pick_floors(self, h: float) -> int:
+        return max(1, min(60, self.levels)) if self.levels else self.floor_count(h)
+
     def build(self, params, variant, rng):
         poly = footprint_polygon(params)
         h = max(2.5, float(params["height"]))
+        self.levels = int(params.get("levels") or 0)
+        self.params_now = params
         try:
             return self.build_detailed(poly, h, variant, rng)
         except Exception:  # never crash the pipeline: plain extrusion
@@ -361,7 +540,7 @@ class BuildingBase(AssetType):
         edges = list_edges(poly)
         front = pick_front(poly, edges, self.front_prefers)
         st = self.style(poly, variant, rng)
-        ctx = Ctx(poly, h, variant, rng, edges, front, self.floor_count(h), st)
+        ctx = Ctx(poly, h, variant, rng, edges, front, self.pick_floors(h), st)
         parts: list[Part] = []
         b = Builder()
         self.body(ctx, parts, b)

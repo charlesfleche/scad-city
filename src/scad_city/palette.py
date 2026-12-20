@@ -58,3 +58,18 @@ IRON = "#46464f"
 ROOFS_WARM = ["#c9805f", "#b8694a", "#cfa66e", "#b9a98c", "#9d958a"]       # terracotta, sand, warm grey
 ROOFS_COOL = ["#5f7ea8", "#4f9a98", "#7b8aa4", "#8e9aa8", "#6f9e8c"]       # slate blue, teal, ...
 ROOFS_BIG = ["#9c9084", "#b0a08a", "#a9674f", "#5f6168", "#74706c", "#8c5a48"]   # warm grey, beige, terracotta, tar paper
+
+# --- Montreal / Pointe-Saint-Charles additions ---
+BRICK_BROWN = ["#8c4a36", "#7d4232", "#94523b", "#86503e"]
+BRICK_YELLOW = ["#d6b373", "#cfa968", "#dcc080"]
+BRICK_DARK = ["#7a3b2e", "#6e3a30", "#84402f"]
+LIMESTONE = ["#b8b4a8", "#aeaaa0", "#c2bdae", "#a9a79f"]       # grey Montreal limestone
+LIMESTONE_WARM = ["#c9bfa6", "#bfb59c"]
+TIN_ROOF = "#aeb7c0"        # silver tin roof (Quebec churches)
+TIN_ROOF_DARK = "#8f98a3"
+IRON_GREEN = "#2c4a3c"
+IRON_BLACK = "#2a2a30"
+CONCRETE_LIGHT = "#bdbab2"
+CONCRETE_DARK = "#8f8d88"
+HOLDS = ["#e63946", "#f4a261", "#ffd23f", "#2ec4b6", "#4361ee", "#9b5de5", "#f15bb5", "#80ed99"]
+WOOD_POLE = "#6a5238"
