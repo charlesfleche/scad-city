@@ -71,7 +71,7 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
             items.append((f"item{i}_{names[v]}", build_mesh(t, spec, v),
                           {"variant": v, "variant_name": names[v], **spec["variant_params"][v]}))
     extents = [(m.points.max(0) - m.points.min(0)) if len(m.points) else np.zeros(3) for _, m, _ in items]
-    cell = max(max(float(e[0]), float(e[1])) for e in extents) * 1.25 + 2
+    cell = max(max(float(e[0]), float(e[1])) for e in extents) * 1.3 + 0.5
     rows = math.ceil(len(items) / cols)
     stage = usdio.new_stage(out)
     world = UsdGeom.Xform.Define(stage, "/World")
@@ -97,10 +97,10 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
         xf.GetPrim().SetCustomDataByKey(usdio.META_KEY, usdio._to_usd_dict({"type": t.name, **meta}))
     gx0, gx1 = -cell / 2, (cols - 0.5) * cell
     gy0, gy1 = -(rows - 0.5) * cell, cell / 2
-    center = ((gx0 + gx1) / 2, (gy0 + gy1) / 2, 0)
+    center, fit_radius = _fit_geometry(items, cols, cell)
     if t.kind == "aggregate":
         floor = -8.0
-        radius = max(gx1 - gx0, gy1 - gy0) / 2 * 0.8
+        radius = fit_radius
         if t.name != "ground":  # the ground sample carries its own diorama slab
             _slab(stage, gx0, gy0, gx1, gy1, cell, 0, 0, gx0, gy1, ztop=-0.03)
     else:
@@ -109,7 +109,7 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
         wet = getattr(t, "on_water", False)  # boats, ducks: the slab top is the water surface
         _slab(stage, gx0 - pad, gy0 - pad, gx1 + pad, gy1 + pad, cell, cols, rows, gx0, gy1,
               ztop=-1.3 if wet else 0.0, wet=wet)
-        radius = math.hypot(gx1 - gx0 + 2 * pad, gy1 - gy0 + 2 * pad) / 2 * 0.62
+        radius = fit_radius
     UsdGeom.Scope.Define(stage, "/World/labels")
     for i, (label, mesh, meta) in enumerate(items):
         r, c = divmod(i, cols)
@@ -117,6 +117,11 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
         lp.AddTranslateOp().Set(Gf.Vec3d(float(c * cell), float(-r * cell - cell * 0.42), 0.05))
         lp.GetPrim().SetCustomDataByKey(usdio.META_KEY, usdio._to_usd_dict({"label": label, "type": t.name, **meta}))
     usdio.add_cameras(stage, center, radius)
+    if center[2]:  # add_camera aims at z = 0: lift the iso camera so it aims at the geometry's mid height
+        for name in ("iso", "top"):
+            op = UsdGeom.Xformable(stage.GetPrimAtPath(f"/World/cameras/{name}")).GetOrderedXformOps()[0]
+            p = op.Get()
+            op.Set(Gf.Vec3d(p[0], p[1], p[2] + center[2]))
     usdio.add_lights(stage)
     usdio.add_backdrop(stage, center, radius, floor - 0.02)
     usdio.set_layer_meta(stage, {"command": command, "kind": "sheet", "type": t.name, "n": n,
@@ -126,6 +131,33 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
 
 
 SLAB = 1.2
+MIN_SPAN = (3.0, 3.0, 1.5)  # smallest framed x / y / z extent in meters (keeps tiny assets from filling the frame absurdly)
+
+
+def _fit_geometry(items, cols, cell, elevation=48.0, azimuth=12.0, aspect=16 / 9):
+    """Camera target and radius (see usdio.add_camera) framing the items' own geometry, ignoring the
+    slab and backdrop helpers. Items are laid out on the grid exactly as in make_sheet."""
+    lo = np.array([np.inf] * 3)
+    hi = -lo
+    for i, (_, mesh, _) in enumerate(items):
+        if not len(mesh.points):
+            continue
+        r, c = divmod(i, cols)
+        a, b = mesh.points.min(0), mesh.points.max(0)
+        half = (b - a)[:2] / 2
+        lo = np.minimum(lo, [c * cell - half[0], -r * cell - half[1], a[2]])
+        hi = np.maximum(hi, [c * cell + half[0], -r * cell + half[1], b[2]])
+    if not np.isfinite(lo).all():
+        lo, hi = np.zeros(3), np.zeros(3)
+    mid = (lo + hi) / 2
+    span = np.maximum(hi - lo, MIN_SPAN)
+    el, az = math.radians(elevation), math.radians(azimuth)
+    # width seen by the (rotated) camera, and the height of the projected box
+    w = span[0] * math.cos(az) + span[1] * math.sin(az)
+    d = span[1] * math.cos(az) + span[0] * math.sin(az)
+    h = d * math.sin(el) + span[2] * math.cos(el)
+    radius = 1.12 * max(h / 2, w / 2 / aspect)
+    return (float(mid[0]), float(mid[1]), float(mid[2])), radius
 
 
 def _slab(stage, x0, y0, x1, y1, cell, cols, rows, gx0, gy1, ztop=0.0, wet=False):

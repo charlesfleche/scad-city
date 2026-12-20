@@ -314,3 +314,35 @@ def sun_strip(stage: str, out_png: str | Path, camera: str = "/World/cameras/iso
         draw.text((x + 10, y + 8), label, fill=(255, 255, 255))
     sheet.save(out_png)
     return True
+
+
+def sun_gif(stage: str, out_gif: str | Path, camera: str = "/World/cameras/iso", count: int = 48,
+            width: int = 640, fps: float = 12.0, max_mb: float = 3.0) -> bool:
+    """Render `count` evenly spaced frames of an animated scene (one usdrecord run) into a looping GIF
+    (one shared palette, no dithering); the width shrinks until the file is under `max_mb`."""
+    from PIL import Image
+
+    st = Usd.Stage.Open(stage)
+    last = int(st.GetEndTimeCode())
+    frames = [round(i * last / (count - 1)) for i in range(count)]
+    out_gif = Path(out_gif)
+    out_gif.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out_gif.parent / "sun_gif_frames"
+    files = render_frames(stage, tmp, frames, camera, width)
+    if not files:
+        return False
+    imgs = [Image.open(f).convert("RGB") for f in files]
+    try:
+        while True:
+            pal_src = Image.new("RGB", (imgs[0].width, imgs[0].height * 8))
+            for k, im in enumerate(imgs[:: max(1, len(imgs) // 8)][:8]):
+                pal_src.paste(im, (0, k * imgs[0].height))
+            pal = pal_src.quantize(256, dither=Image.Dither.NONE)
+            q = [im.quantize(palette=pal, dither=Image.Dither.NONE) for im in imgs]
+            q[0].save(out_gif, save_all=True, append_images=q[1:], duration=round(1000 / fps), loop=0, optimize=True)
+            if out_gif.stat().st_size <= max_mb * 1e6 or imgs[0].width < 320:
+                break
+            imgs = [im.resize((im.width * 4 // 5, im.height * 4 // 5), Image.LANCZOS) for im in imgs]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return True

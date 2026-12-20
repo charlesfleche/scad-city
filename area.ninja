@@ -30,4 +30,11 @@ build $inner_ninja: plan $scene || build/.synced
 # when everything is up to date).
 build scene: inner $inner_ninja
 
+# Opt-in animated preview of the sun (renders ~48 frames: slow, so not part of `scene`/default).
+rule inner_gif
+  command = uvx ninja -f $in sun_gif
+  description = NINJA sun_gif $in
+  pool = console
+build sun_gif: inner_gif $inner_ninja
+
 default scene

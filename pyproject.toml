@@ -10,6 +10,7 @@ dependencies = [
     "shapely>=2.0",
     "click>=8.1",
     "numpy",
+    "pillow>=12.3.0",
 ]
 
 [project.scripts]

@@ -431,5 +431,29 @@ def sun_strip(stage, output, camera, count, width):
         click.echo(output)
 
 
+@main.command("sun-preview")
+@click.argument("stage", required=False, type=click.Path(exists=True))
+@click.option("--area", default=None, help="Area name: STAGE defaults to build/<area>/scene/scene_animated.usda, output to build/<area>/renders/sun.gif")
+@click.option("-o", "--output", "--out", default=None)
+@click.option("--camera", default="/World/cameras/iso", show_default=True)
+@click.option("--frames", "count", default=48, show_default=True, help="Frames spread over the day")
+@click.option("-w", "--width", default=640, show_default=True)
+@click.option("--fps", default=12.0, show_default=True, help="GIF playback speed")
+def sun_preview(stage, area, output, camera, count, width, fps):
+    """Render N frames of an animated scene (one usdrecord run) into a looping GIF (< 3 MB)."""
+    from . import sun as sunmod
+
+    if not stage:
+        if not area:
+            raise click.UsageError("give STAGE or --area")
+        stage = f"build/{area}/scene/scene_animated.usda"
+    if not output:
+        if not area:
+            raise click.UsageError("give -o/--out or --area")
+        output = f"build/{area}/renders/sun.gif"
+    if sunmod.sun_gif(stage, output, camera, count, width, fps):
+        click.echo(f"{output}: {Path(output).stat().st_size / 1e6:.2f} MB")
+
+
 if __name__ == "__main__":
     main()

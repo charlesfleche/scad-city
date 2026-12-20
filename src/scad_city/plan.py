@@ -363,6 +363,10 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     sun_png = build / "renders" / "sun_strip.png"
     edges.append(f"build {sun_png}: sun_strip {animated} | {asset_deps}\n  camera = /World/cameras/iso\n")
     all_targets += [str(sun_usd), str(animated), str(sun_png)]
+    # opt-in (`ninja sun_gif`, not in `all`): animated GIF of the whole day from the overview camera
+    sun_gif = build / "renders" / "sun.gif"
+    edges.append(f"build {sun_gif}: sun_gif {animated} | {asset_deps}\n  camera = /World/cameras/iso\n"
+                 f"build sun_gif: phony {sun_gif}\n")
     stats = build / "stats.txt"
     edges.append(f"build {stats}: stats {scene} | {asset_deps}\n")
     all_targets.append(str(stats))
@@ -416,6 +420,10 @@ rule sun
 rule sun_strip
   command = {CMD} sun-strip $in -o $out --camera $camera
   description = SUN STRIP $out
+  pool = gpu
+rule sun_gif
+  command = {CMD} sun-preview $in -o $out --camera $camera
+  description = SUN GIF $out
   pool = gpu
 rule stats
   command = {CMD} stats $in > $out
