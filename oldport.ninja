@@ -1,0 +1,3 @@
+# `uvx ninja -f oldport.ninja` builds the oldport landmark area into build/oldport/.
+area = oldport
+include area.ninja

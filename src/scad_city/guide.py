@@ -365,7 +365,10 @@ def read_scene(path: str | Path, geometry_only: bool = False) -> SceneData:
     a `city:asset` into a Shape (island meters); inactive prims (and their children) are skipped by USD itself.
     Polygon and line prims store tile-local coordinates (their own Xform must stay identity: edit the
     outline); a point's position is its composed Xform translation, so moving it in usdview works."""
-    stage = Usd.Stage.Open(str(path))
+    from . import placements
+
+    sess = placements.session_layer_for(path)  # scenes/placements.usda (manual layer) is the strongest opinion
+    stage = Usd.Stage.Open(Sdf.Layer.FindOrOpen(str(path)), sess) if sess else Usd.Stage.Open(str(path))
     meta = osm_meta(stage)
     data = SceneData(tuple(meta["origin"]), int(meta.get("seed", 0)), meta.get("area", "area"), meta.get("bbox"))
     data.layer_files = [l.realPath for l in stage.GetLayerStack() if l.realPath]

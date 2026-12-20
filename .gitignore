@@ -9,3 +9,7 @@ dist/
 /references/
 .ninja_lock
 /scenes/montreal/osm/
+/scenes/oldport/osm/
+/scenes/village/osm/
+/scenes/mileend/osm/
+/scenes/parkave/osm/
