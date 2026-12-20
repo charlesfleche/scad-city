@@ -411,7 +411,7 @@ The development loop is `scad-city sheet TYPE -n 12 --seed 1 --png x.png`, look,
 
 - **Shadows:** the scene has a shadow-casting sun, but `usdrecord` (Storm) does not render those shadows, so the PNGs
   are unshadowed.
-- **Corner buildings** get a street facade on one side only.
+- **Corner buildings** get dressed windows and wrapping shopfronts on their second street side, but doors and outside stairs stay on the main front; industrial and civic buildings have one street front.
 - **No service drops** from the poles to the buildings: the wires run pole to pole.
 - **Cats and people are ground-level only** (placed as points, no height): none on balconies, roofs or fences.
 - **Data accuracy is OSM's.** Missing levels, heights, names or whole buildings show up as such; generated props
