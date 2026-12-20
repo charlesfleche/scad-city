@@ -360,11 +360,12 @@ def sheet(type_name, n, seed, param, output, png, update):
 @click.option("--camera", default="/World/cameras/iso", show_default=True)
 @click.option("-w", "--width", default=1280, show_default=True)
 @click.option("--guides", is_flag=True, help="Show guide prims (the flat OSM shapes of a selection layer)")
-def render(stage, output, camera, width, guides):
+@click.option("--proxy", is_flag=True, help="Show the tile proxies (purpose proxy) instead of the scene geometry")
+def render(stage, output, camera, width, guides, proxy):
     """Render a stage to PNG with usdrecord (Storm)."""
     from .render import render as do_render
 
-    if do_render(stage, output, camera, width, guides):
+    if do_render(stage, output, camera, width, guides, proxy):
         click.echo(output)
 
 

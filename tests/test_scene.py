@@ -486,6 +486,34 @@ def test_download_caches_with_meta_and_import_builds(tmp_path, cli, monkeypatch)
     assert len(calls) == 2 and (tmp_path / "scenes/unit/osm.usda").exists()
 
 
+def test_import_from_per_tile_files_dedupes_by_centroid(tmp_path, cli, monkeypatch):
+    """build/osm/<area>/<tile>.json: elements repeat across tiles (margin); each is owned by one tile only."""
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "build/osm/unit"
+    folder.mkdir(parents=True)
+    data = _osm_json()
+    neighbor = grid.tile_name(grid.parse_tile_name(TILE)[0] + 1, grid.parse_tile_name(TILE)[1])
+    for t in (TILE, neighbor):  # the neighbour's file holds the same elements (they are within its margin)
+        (folder / f"{t}.json").write_text(json.dumps({"elements": data["elements"]}))
+    cli("import", "--area", "unit")
+    stage = Usd.Stage.Open(str(tmp_path / "scenes/unit/osm.usda"))
+    assert stage.GetPrimAtPath(f"{TP}/residential/way_1")
+    assert not stage.GetPrimAtPath(f"/World/tiles/{neighbor}")  # owns nothing: no layer, no prim
+    names = [p.GetName() for p in stage.Traverse() if p.GetAttribute("city:osmId") and p.GetAttribute("city:osmId").Get() == "way/1"]
+    assert names == ["way_1"]  # not duplicated
+    meta = usdio.get_layer_meta(tmp_path / "scenes/unit/osm.usda")
+    assert meta["tiles"] == 1 and len(meta["bbox"]) == 4
+    # same result as the single-file import
+    ref = tmp_path / "ref"
+    ref.mkdir()
+    monkeypatch.chdir(ref)
+    (ref / "build/osm").mkdir(parents=True)
+    (ref / "build/osm/unit.json").write_text(json.dumps(data))
+    cli("import", "--area", "unit")
+    other = Usd.Stage.Open(str(ref / "scenes/unit/osm.usda"))
+    assert sorted(str(p.GetPath()) for p in other.Traverse()) == sorted(str(p.GetPath()) for p in stage.Traverse())
+
+
 def test_import_downloads_when_cache_missing(tmp_path, cli, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=0: _Resp({"elements": _osm_json()["elements"]}))

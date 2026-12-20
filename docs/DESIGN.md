@@ -13,17 +13,20 @@ bottoms or parapet tops, flat decals instead of thin slabs, no hidden caps); ins
 
 ```
 scad-city download ─► build/osm/<area>.json       (raw Overpass cache of the whole bbox + <area>.meta.json, not committed)
+                   (or one Overpass-format file per 1 km tile: build/osm/<area>/<tile>.json, `scad-city extract`)
 scad-city import ──► (builds from that cache; downloads it first if missing)
-                 └─► scenes/<area>/osm.usda[c]    (COMMITTED: flat "guide" polygons of every element)
+                 ├─► scenes/<area>/osm/<tile>.usdc  (one OSM layer per tile: flat "guide" polygons of every element)
+                 └─► scenes/<area>/osm.usda         (sublayers the tile layers, carries origin/bbox/seed; the island's
+                                                   tile layers are git-ignored, psc and psc-full are committed)
 scad-city select ──► scenes/<area>/scene.usda     (COMMITTED source of truth: sublayers osm, active=false overs,
                                                    param overrides, /World/boundary; hand-editable)
 uvx ninja        ──► build.ninja (static, committed)
                        ├─ uv sync
                        ├─ scad-city plan scene.usda -> build/<area>/scene.ninja + build/<area>/params/**.json
-                       └─ ninja -f build/<area>/scene.ninja
-                             ├─ scad-city asset ...    -> build/<area>/assets/<type>/<key>.usda + .vN.usdc
-                             ├─ scad-city library ...  -> build/<area>/assets/<type>/<type>.usda + .vN.usdc
-                             ├─ scad-city layer ...    -> build/<area>/scene/layers/<layer>.usda
+                       └─ ninja -f build/<area>/scene.ninja     (`ninja -f ... tile_t_ep01_nm02` builds one tile)
+                             ├─ scad-city asset ...    -> build/<area>/assets/<type>/<tile>/<key>.usda + .vN.usdc
+                             ├─ scad-city library ...  -> build/<area>/assets/<type>/<type>.usda + .vN.usdc (shared by tiles)
+                             ├─ scad-city tile ...     -> build/<area>/scene/tiles/<tile>.usda (render prims + proxy)
                              ├─ scad-city scene ...    -> build/<area>/scene/scene.usda
                              ├─ scad-city sheet ...    -> build/<area>/sheets/<type>.usda
                              └─ scad-city render ...   -> build/<area>/renders/*.png
@@ -31,17 +34,76 @@ uvx ninja        ──► build.ninja (static, committed)
 
 No 3D asset is committed. Everything under `build/` is generated.
 
+### Tiles: the island grid
+
+The target is the whole island of Montreal (about 480 km2, about 1 billion triangles), so everything is organised by
+tile (`grid.py`):
+
+- **One projection, one grid, for every area.** The origin is on Mont-Royal. `psc`, `psc-full` and `montreal` all use it, so
+  a tile has the same name and the same coordinates whichever area builds it. Tile `(i, j)` covers
+  `x in [1000 i, 1000 (i+1))`, `y in [1000 j, 1000 (j+1))` meters east and north of the origin; its name is
+  `t_ep03_nm12` (3 km east, 12 km south: `p` plus, `m` minus).
+- **Why 1 km** (the tile size is a constant, `grid.SIZE`): about 1,400 tiles in the island bbox, about 500 on land. A dense
+  downtown tile is a few million triangles, a park almost nothing, which is the most an artist can load at once. At
+  500 m there would be 2,000+ tiles and as many seams; at 2 km one tile would be too heavy to load.
+- **Hierarchy: tiles first.** `/World/tiles/<tile>/<layer>/<osm id>`, with `<layer>` one of the scene layers (`residential`,
+  `roads`, `vegetation`...). Loading a tile is loading one subtree. The tile is an `Xform` with `kind = "assembly"`,
+  translated to its south-west corner; everything under it is in **tile-local meters**, so float32 points keep
+  millimeter precision 20 km from the origin. Layer prims are `Xform`s with `kind = "group"`, features
+  `kind = "group"` too, and the asset roots they reference are `component`s, so the model hierarchy is unbroken.
+  Cameras, lights, `boundary` and the backdrop stay at `/World` level, in island coordinates.
+- **Ownership.** A feature belongs to the tile that contains its centroid (`guide.owner_tile`), so it is never
+  duplicated, and a generated point prop belongs to the tile of its point. Its geometry may stick out of the tile (a long
+  road, a big park): its coordinates are simply outside [0, 1000). Aggregates (ground, water, roads...) are different: `plan`
+  clips them to every tile (shapely), each tile owns its piece, and the builders clip at the exact tile edge so the
+  seams close. `AssetType.tile_clip = False` (power lines, service drops, HV lines) keeps a span whole in the tile of its
+  centroid instead of cutting a wire at a tile edge.
+- **The tile is not a payload.** The whole hierarchy (tiles, layers, one prim per feature with its `city:` attributes and
+  its guide) is browsable when a stage opens. What loads late are the **asset payloads**: every asset keeps the
+  `variant` payloads of `.vN.usdc` it has always had. `Usd.Stage.Open(f, Usd.Stage.LoadNone)` gives hierarchy, guides and
+  proxies; `stage.Load("/World/tiles/t_ep01_nm03")` (or *Load* in usdview) loads every payload below one tile.
+  Cost of the hierarchy: `psc` is 28,500 prims and opens `LoadNone` in about 1.3 s; the island is about a million prims.
+  If composing it gets too slow, keep this hierarchy per tile and add a lighter overview stage that holds only the tiles.
+- **Files are per tile**, so one tile can be (re)built alone and ninja stays incremental: the OSM layer
+  `scenes/<area>/osm/<tile>.usdc` (the island's are git-ignored: several GB), the assets
+  `build/<area>/assets/<type>/<tile>/`, the scene layer `build/<area>/scene/tiles/<tile>.usda` and a ninja target
+  `tile_<tile>` (all tiles: `ninja -f build/<area>/scene.ninja tiles`). `scenes/<area>/osm.usda` and `scene/scene.usda`
+  just sublayer them. Opening a stage with about 1,400 sublayers is expected to work (an island run is still to be measured).
+- **An area is a selection polygon on the shared grid**: only the tiles overlapping it are built.
+
+### Tile proxies and the render purpose
+
+Each tile has a child prim `proxy` (`purpose = "proxy"`, outside every payload, so it shows while the tile is not
+loaded), made by `proxy.py` at plan time from the active OSM data, no build123d: the building footprints extruded as boxes
+(height from OSM height or levels, else the type's usual height), flat water and park/green polygons, a ground quad,
+`displayColor` only (about 5-20 k triangles for a dense tile, 2.6 k for the whole of `psc`).
+
+The scene geometry is `purpose = "render"`, authored once on every layer prim of a tile (`/World/tiles/<tile>/<layer>`): the
+`render` children inherit it, the OSM `guide` meshes keep their own purpose (a child's non-default purpose wins). The same
+layer prims carry `proxyPrim = </World/tiles/<tile>/proxy>`. This follows `UsdGeomImageable`'s contract: `proxyPrim` is only
+valid on a prim whose purpose is `render`, and `ComputeProxyPrim()` looks at the prim and its ancestors, so one relationship
+per layer prim serves all the features under it (millions of prims would need millions). A pipeline that prunes
+(deactivates) a render prim can then find and drop the matching proxy.
+
+Consequences: usdview shows `default`, `proxy` and (off by default) `render`: a freshly opened stage shows the proxies;
+enable *Display > Display Purposes > Render* and load the tiles to see the real geometry (and turn *Proxy* off to avoid
+drawing both). `usdrecord` renders `default` and what `--purposes` adds: `scad-city render` passes `--purposes render`
+(`render,guide` with `--guides`), never `proxy`. `stats` counts render geometry per layer and the proxies separately.
+
 ### Non-destructive USD workflow
 
-1. **OSM layer** (`osm.usda`, or `osm.usdc` above 20 MB): produced by `import`, never edited by hand
-   (re-importing rewrites it, keeping origin and seed). One prim per element under `/World/<layer>/<name>`
+1. **OSM layers** (`osm.usda` + `osm/<tile>.usdc`): produced by `import`, never edited by hand
+   (re-importing rewrites them, keeping the seed). One prim per element under `/World/tiles/<tile>/<layer>/<name>`
    (`way_123`, `node_45`, `rel_9`; invented ones `gen_<asset>_<hash>`): an Xform with `city:asset`,
    `city:osmId`, `city:<param>` (typed per `Param`, only what OSM knows), `city:outline`/`city:holes`
    (polygons) or `city:centerline` (lines), OSM tags in `customData["scad_city"]["tags"]`, and a
    child Mesh `guide`, **purpose `guide`**: flat triangulated polygon (holes really cut out: USD's
    `holeIndices` hides faces, it does not cut), ribbon, or disc (points: the Xform translate is the
    position). Guide heights differ per layer so overlapping shapes do not z-fight in usdview.
-   Layer metadata `customLayerData["scad_city"]` = origin (lat, lon), area, bbox, seed.
+   `osm.usda` metadata `customLayerData["scad_city"]` = origin (lat, lon: the island origin), area, bbox, seed, tile
+   count. Input: one Overpass JSON (`build/osm/<area>.json`) or a folder of per-tile Overpass-format files
+   (`build/osm/<area>/<tile>.json`; each holds every element intersecting the tile plus a margin, so elements repeat;
+   the importer keeps only the ones the tile owns, so repeats vanish). Tiles are imported in parallel.
    Guide purpose means renderers and usdview hide them by default; the render geometry never
    doubles up with them. View them with Display > Display Purposes > Guide or `render --guides`.
 2. **Selection layer** (`scenes/<area>/scene.usda`): sublayers `./osm.usda`; `scad-city select` edits it
@@ -49,17 +111,19 @@ No 3D asset is committed. Everything under `build/` is generated.
    `customData = {selectedBy = "keep-polygon"}` and are replaced by the next `--keep-polygon`;
    manual `--deactivate/--activate` are `selectedBy = "manual"` and win over the polygon.
    Keep rules: footprints fully inside (0.3 m), points by position, lines/landuse/water if they
-   intersect (then clipped at plan time). `/World/boundary` (guide outline + `city:outline`) is the diorama slab
-   and the clip polygon of aggregates; without it the downloaded bbox is used.
+   intersect (then clipped at plan time). `/World/boundary` (guide outline + `city:outline`, island meters) is the diorama slab
+   and the clip polygon of aggregates; without it the downloaded bbox is used. Hand-added prims live under their tile
+   (`guide.add_hand_shape` authors them there, in tile-local meters).
 3. **plan** composes the selection layer and builds from the active prims with a known `city:asset`.
    Point props (instanced types) inside an active water polygon are skipped, unless they lie on an active
    road/path corridor (bridge decks); see `drop_in_water`. Types with `on_water = True` (`boat`, `duck`) are exempt: they
-   are generated on water polygons instead. A `city:variant` attribute forces a variant. Polygon/line prims are read in world coordinates
-   (keep their Xform identity); a point's position is its Xform translate.
-4. **Final scene** `build/<area>/scene/scene.usda` sublayers the generated layers (strongest) then the
+   are generated on water polygons instead. A `city:variant` attribute forces a variant. Polygon/line prims are read
+   in island coordinates (tile origin added to their tile-local points, their own Xform stays identity); a point's
+   position is its composed Xform translate. Everything is then split per tile (see above).
+4. **Final scene** `build/<area>/scene/scene.usda` sublayers the generated tile layers (strongest) then the
    selection layer (relative path, which pulls osm in): OSM prims stay (inactive stay inactive, so
    deactivating in the selection layer removes the render geometry even before re-planning) and the
-   generated layers add `<prim>/render` on the same paths.
+   generated tile layers add `<prim>/render` on the same paths.
 
 ## Asset types (plugin interface)
 
@@ -142,15 +206,16 @@ Z-up, metersPerUnit = 1. Meshes carry `primvars:displayColor` (vertex interpolat
 `subdivisionScheme = "none"`, normals. No materials needed.
 
 ```
-build/<area>/assets/<type>/<key>.usda          # interface layer, defaultPrim = <key>
+build/<area>/assets/<type>/<tile>/<key>.usda   # interface layer, defaultPrim = <key> (shared libraries: assets/<type>/<type>.usda)
   def Xform "<key>" (kind = "component", variantSets = "variant")
       variant "<name>": def Xform "geo" (payload = @./<key>.vN.usdc@)   # name e.g. "conifer_tall", N = index
-build/<area>/assets/<type>/<key>.vN.usdc       # geometry, defaultPrim "geo"
-build/<area>/scene/layers/<layer>.usda         # overs on the OSM prims + `render` children referencing assets
-build/<area>/scene/scene.usda                  # sublayers: generated layers, selection layer; camera(s), lights
+build/<area>/assets/<type>/<tile>/<key>.vN.usdc # geometry, defaultPrim "geo"
+build/<area>/scene/tiles/<tile>.usda          # tile + layer prims, `render` children referencing assets, tile `proxy`
+build/<area>/scene/scene.usda                  # sublayers: tile layers, selection layer; camera(s), lights
 ```
 
-Render prims (`/World/<layer>/<name>/render`, aggregates: `/World/<layer>/render`) reference the asset,
+Render prims (`/World/tiles/<tile>/<layer>/<name>/render`, aggregates: `/World/tiles/<tile>/<layer>/render`, a tile cut by a
+disjoint boundary has `render_1`...) reference the asset,
 set the `variant` selection (a name) chosen at plan time and (instanced types) are `instanceable`; they carry `customData["scad_city"]`
 with the OSM id and params. Footprint types are batched, several assets per ninja edge.
 

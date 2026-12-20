@@ -20,7 +20,7 @@ from .palette import hex_color
 
 GROUND_COLOR = "#cdbf9a"
 WATER_COLOR = "#4aa3d8"
-Z = {"ground": 0.0, "water": 0.1, "green": 0.2}  # flat layers do not z-fight at tile distance
+Z = {"ground": 0.0, "green": 0.15, "water": 0.3}  # flat layers do not z-fight at tile distance; water on top (parks may cover it)
 BUILDING_COLORS = {"building_residential": "#d98a6a", "building_commercial": "#e8b04a",
                    "building_industrial": "#8f9aa6", "building_civic": "#8f7fd0"}
 DEFAULT_BUILDING_COLOR = "#c9b8a6"

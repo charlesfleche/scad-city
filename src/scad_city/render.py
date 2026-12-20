@@ -39,8 +39,8 @@ def _clean_env(root: Path | None) -> dict:
 
 
 def render(stage: str, out: str, camera: str = "/World/cameras/iso", width: int = 1280,
-           guides: bool = False) -> bool:
-    """Render `stage` to a PNG (`guides`: also show the flat OSM guides, purpose `guide`). Returns False (with a warning) if usdrecord is unavailable."""
+           guides: bool = False, proxy: bool = False) -> bool:
+    """Render `stage` to a PNG (`guides`: also show the flat OSM guides, purpose `guide`; `proxy`: the tile proxies instead of the geometry). Returns False (with a warning) if usdrecord is unavailable."""
     root = find_usd_root()
     env = _clean_env(root)
     exe = str(root / "bin" / "usdrecord") if root else shutil.which("usdrecord", path=env["PATH"])
@@ -51,7 +51,7 @@ def render(stage: str, out: str, camera: str = "/World/cameras/iso", width: int 
     # run through the script shebang: the python picked by PATH may be a uv tool env
     # purposes: `default` is always rendered; the scene geometry is `render`; the tile proxies (`proxy`) are not
     # drawn (they would double the render geometry); the OSM shapes are `guide`, hidden unless asked for
-    cmd = [exe, "--disableCameraLight", "--purposes", "render,guide" if guides else "render",
+    cmd = [exe, "--disableCameraLight", "--purposes", "proxy" if proxy else "render,guide" if guides else "render",
            "--camera", camera, "-w", str(width), stage, out]
     r = subprocess.run(cmd, env=env, capture_output=True, text=True)
     if r.returncode != 0 or not Path(out).exists():

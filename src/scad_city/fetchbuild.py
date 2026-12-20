@@ -65,7 +65,8 @@ def _one_tile(args) -> tuple[str, dict[str, int]]:
     data.setdefault("scad_city", {})["bbox"] = list(grid.tile_bbox_latlon(*grid.parse_tile_name(tile)))
     shapes = collect_shapes(OsmData(data), grid.projection(), seed)
     owned = {a: [s for s in items if guide.owner_tile(s) == tile] for a, items in shapes.items()}
-    return tile, guide.write_tile_layer(out, tile, {a: v for a, v in owned.items() if v})
+    owned = {a: v for a, v in owned.items() if v}
+    return tile, guide.write_tile_layer(out, tile, owned) if owned else {}  # no layer for a tile that owns nothing
 
 
 def build_osm_layer(osm_data: dict | None, folder: str | Path, area: str, seed: int | None = None,
@@ -90,7 +91,8 @@ def build_osm_layer(osm_data: dict | None, folder: str | Path, area: str, seed: 
         else:
             results = [_one_tile(j) for j in jobs]
         for (_, out, _), (_, c) in zip(jobs, results):
-            files.append(Path(out))
+            if c:
+                files.append(Path(out))
             for n, v in c.items():
                 counts[n] += v
         boxes = [grid.tile_bbox_latlon(*grid.parse_tile_name(f.stem)) for f in tile_jsons]

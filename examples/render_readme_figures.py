@@ -42,7 +42,9 @@ TILE = (480, 360)
 
 
 def spec_of(area: str, type_name: str, key: str) -> dict:
-    return json.loads((ROOT / "build" / area / "params" / type_name / f"{key}.json").read_text())
+    """The param spec of one building (they live in per-tile folders: params/<type>/<tile>/<key>.json)."""
+    path = next((ROOT / "build" / area / "params" / type_name).glob(f"*/{key}.json"))
+    return json.loads(path.read_text())
 
 
 def variant_names(usda: Path) -> list[str]:
@@ -138,13 +140,13 @@ def save(img: Image.Image, name: str) -> None:
 
 def variants_figure(area: str, cfg: dict, type_name: str, name: str, work: Path, scene: Path) -> None:
     spec = spec_of(area, type_name, cfg["key"])
-    names = variant_names(ROOT / "build" / area / "assets" / type_name / f"{cfg['key']}.usda")
+    names = variant_names(ROOT / "build" / area / "assets" / type_name / spec["tile"] / f"{cfg['key']}.usda")
     cam = camera_usda(*frame(spec, cfg))
     tiles = []
     for v in names:
         # the selection is authored on the `render` prim that the layer files already define
         prim = f'over "render" (\n    variants = {{\n        string variant = "{v}"\n    }}\n)\n{{\n}}'
-        layer = write_layer(work / f"{name}_{v}.usda", scene, cam, f"{cfg['layer']}/{cfg['key']}", prim)
+        layer = write_layer(work / f"{name}_{v}.usda", scene, cam, f"tiles/{spec['tile']}/{cfg['layer']}/{cfg['key']}", prim)
         tiles.append((shoot(layer, work / f"{name}_{v}.png", TILE[0]), v))
     save(labelled(tiles, 3), f"{name}.png")
 
@@ -166,8 +168,8 @@ def nordelec_figure(area: str, cfg: dict, work: Path, scene: Path) -> None:
     subprocess.run(["uv", "run", "--no-sync", "scad-city", "asset", str(spec_path), "-o", str(asset)], cwd=ROOT, check=True)
     prim = f'over "render" (\n    references = @{asset}@\n)\n{{\n}}'
     before_l, after_l = work / "nordelec_before.usda", work / "nordelec_after.usda"
-    write_layer(before_l, scene, cam, f"{cfg['layer']}/{key}", prim)
-    write_layer(after_l, scene, cam, f"{cfg['layer']}/{key}", "")
+    write_layer(before_l, scene, cam, f"tiles/{spec['tile']}/{cfg['layer']}/{key}", prim)
+    write_layer(after_l, scene, cam, f"tiles/{spec['tile']}/{cfg['layer']}/{key}", "")
     before = shoot(before_l, work / "nordelec_before.png", 800)
     after = shoot(after_l, work / "nordelec_after.png", 800)
     save(labelled([(before, "OSM tags: 4 levels, 12.8 m (base layer)"),

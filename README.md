@@ -41,7 +41,9 @@ The test block is about 960,000 triangles; the whole neighbourhood is about 3.9 
 - **Incremental builds** through a [ninja](https://ninja-build.org) graph generated per scene: one node per asset.
 - **Extensible.** An asset type is one Python class; external packages add types through an entry point.
 - **Scales.** The same pipeline builds the 3-block test area and the whole neighbourhood (about 1,000 houses, 2,250
-  trees, 1,060 road segments, 3.9 M triangles).
+  trees, 1,060 road segments, 3.9 M triangles). It is organised for the whole island of Montreal: one island-wide grid of
+  1 km tiles, a browsable `/World/tiles/<tile>/...` hierarchy, asset payloads loaded per tile, a crude `proxy` per tile,
+  and one file and one ninja target per tile.
 
 ![The whole of north Pointe-Saint-Charles, canal to railway, seen from above](docs/images/psc-full-top.png)
 
@@ -88,26 +90,27 @@ When the sun is lower than 6 degrees, the windows of buildings and the street la
 
 ```mermaid
 flowchart TD
-    A["download<br/>Overpass bbox -> build/osm/AREA.json"] --> B["import<br/>scenes/AREA/osm.usd[ac]<br/>one prim per OSM element, flat guide polygons,<br/>plus generated trees, poles, cars, people..."]
+    A["download<br/>Overpass bbox -> build/osm/AREA.json<br/>(or per-tile files from a Geofabrik PBF)"] --> B["import<br/>scenes/AREA/osm.usda + osm/TILE.usdc<br/>one prim per OSM element under its 1 km tile, flat guide polygons,<br/>plus generated trees, poles, cars, people..."]
     B --> C["select<br/>scenes/AREA/scene.usda (selection layer)<br/>deactivate / override params / add prims / keep-polygon"]
     C --> D["plan<br/>compose layers, randomize params,<br/>write params/**.json + build/AREA/scene.ninja"]
     D --> E["build123d assets<br/>one parametric model per footprint,<br/>one shared library per instanced type"]
     E --> F["tessellate<br/>.vN.usdc payload per variant<br/>+ interface .usda with the variant set"]
-    F --> G["layers per asset type<br/>ground, roads, residential, vehicles ...<br/>(overs adding &lt;prim&gt;/render)"]
-    G --> H["scene<br/>sublayer stack + cameras + lights"]
+    F --> G["one scene layer per tile<br/>(overs adding &lt;prim&gt;/render, + the tile proxy)"]
+    G --> H["scene<br/>sublayer stack of the tiles + cameras + lights"]
     H --> I["usdrecord<br/>renders, contact sheets,<br/>sun animation"]
     C -. "hand edits in a text editor<br/>or usdview" .-> C
 ```
 
 1. **download** caches all raw OSM data of a bounding box (Overpass). Nothing is downloaded twice.
-2. **import** writes the *OSM layer*: one prim per OSM element with its `city:` parameters and a flat, hidden `guide`
-   polygon so you can see the map in `usdview`. It also invents what OSM does not have (poles, parked cars, trees along
-   streets, backyards), with a fixed seed.
+2. **import** writes the *OSM layers*, one per 1 km tile of an island-wide grid: one prim per OSM element with its
+   `city:` parameters and a flat, hidden `guide` polygon so you can see the map in `usdview`. It also invents what OSM
+   does not have (poles, parked cars, trees along streets, backyards), with a fixed seed.
 3. **select** writes the *selection layer*, the committed source of truth: which prims are active, parameter
    overrides, hand-added prims, and the boundary of the diorama.
-4. **plan** composes both layers, draws random parameters and writes a ninja file with one rule per asset.
+4. **plan** composes both layers, draws random parameters and writes a ninja file with one rule per asset and one
+   target per tile (`tile_t_ep01_nm02`).
 5. **build** runs [build123d](https://github.com/gumyr/build123d) to model each asset, tessellates every variant to a
-   `.usdc` payload, and writes one scene layer per asset type, then the scene root.
+   `.usdc` payload, and writes one scene layer per tile (with a crude `proxy` of the tile), then the scene root.
 6. **render** uses `usdrecord` for the PNGs, the contact sheets and the sun animation.
 
 No generated geometry is committed: everything under `build/` can be deleted and rebuilt.
@@ -117,41 +120,51 @@ Details: [`docs/DESIGN.md`](docs/DESIGN.md).
 
 The snippets below are trimmed (`...`) from real generated files of the `psc` area.
 
-### 1. The OSM layer: every element is a prim with a guide
+### 1. The OSM layers: every element is a prim with a guide, under its tile
 
-`scenes/psc/osm.usdc` (binary above 20 MB, `osm.usda` for small areas), produced by `import` and never edited by hand.
-The Nordelec building as imported, before any selection:
+The map is cut into 1 km tiles of one island-wide grid (origin on Mont-Royal, tile names like `t_ep01_nm03` = 1 km east,
+3 km south), shared by every area. `scenes/psc/osm.usda` only sublayers one `osm/<tile>.usdc` per tile; these are
+produced by `import` and never edited by hand. A feature belongs to the tile that holds its centroid. The tile is
+an `Xform` translated to its south-west corner and everything under it is in tile-local meters (so float32 stays precise
+20 km from the origin). The Nordelec building as imported, before any selection:
 
 ```usda
-over "World" {
-    over "industrial" {
-        def Xform "rel_5182708" (
-            customData = { dictionary scad_city = { dictionary tags = {
-                string building = "office"
-                string "building:levels" = "4"
-                string name = "Le Nordelec"
-                string "name:en" = "Northern Electric Building"
-            } } }
-        )
-        {
-            custom token city:asset = "building_industrial"      # which generator builds it
-            custom string city:osmId = "relation/5182708"
-            custom double city:height = 12.8                      # parameters OSM knows
-            custom int city:levels = 4
-            custom point3f[] city:outline = [(-20.675, -157.63, 0), (-125.279, -36.694, 0), ...]
+def Xform "World" {
+    def Xform "tiles" {
+        def Xform "t_ep01_nm03" ( kind = "assembly" ) {
+            double3 xformOp:translate = (1000, -3000, 0)        # south-west corner, island meters
+            def Xform "industrial" ( kind = "group" ) {         # one prim per scene layer
+                def Xform "rel_5182708" (
+                    customData = { dictionary scad_city = { dictionary tags = {
+                        string building = "office"
+                        string "building:levels" = "4"
+                        string name = "Le Nordelec"
+                        string "name:en" = "Northern Electric Building"
+                    } } }
+                )
+                {
+                    custom token city:asset = "building_industrial"      # which generator builds it
+                    custom string city:osmId = "relation/5182708"
+                    custom double city:height = 12.8                      # parameters OSM knows
+                    custom int city:levels = 4
+                    custom point3f[] city:outline = [(919.815, 640.707, 0), (815.247, 761.643, 0), ...]   # tile-local
 
-            def Mesh "guide" {                                    # flat polygon, hidden by default
-                point3f[] points = [(-20.675, -157.63, 0.16), ...]
-                uniform token purpose = "guide"
-                ...
+                    def Mesh "guide" {                                    # flat polygon, hidden by default
+                        point3f[] points = [(919.815, 640.707, 0.16), ...]
+                        uniform token purpose = "guide"
+                        ...
+                    }
+                }
             }
         }
     }
 }
 ```
 
-Coordinates are meters, Z-up, around the area origin. The OSM tags are kept in `customData`, so the data is never lost
-and the generators can be improved later. Turn on *Display > Display Purposes > Guide* in `usdview` to see the flat map.
+Coordinates are meters, Z-up. The tile prim is not a payload: all the prims, attributes and guides are there as soon as
+the stage opens (`Usd.Stage.Open(f, Usd.Stage.LoadNone)`: `psc` is 28,500 prims, about a second). The OSM tags are kept in
+`customData`, so the data is never lost and the generators can be improved later. Turn on *Display > Display Purposes >
+Guide* in `usdview` to see the flat map.
 
 ### 2. The selection layer: your decisions, non-destructive
 
@@ -160,30 +173,39 @@ and only adds opinions on top, so re-importing never loses your work.
 
 ```usda
 #usda 1.0
-( subLayers = [ @./osm.usdc@ ]  defaultPrim = "World"  upAxis = "Z" ... )
+( subLayers = [ @./osm.usda@ ]  defaultPrim = "World"  upAxis = "Z" ... )
 
 over "World" {
-    over "ground" {
-        over "way_47175212" ( active = false
-                              customData = { string selectedBy = "keep-polygon" } ) {}   # outside the polygon
-        ...
-    }
-    over "industrial" {
-        over "rel_5182708" {                       # Nordelec: OSM says 4 levels, the real building has 8
-            custom double city:height = 33.6
-            custom int city:levels = 8
+    over "tiles" {
+        over "t_ep01_nm03" {
+            over "ground" {
+                over "way_47175212" ( active = false
+                                      customData = { string selectedBy = "keep-polygon" } ) {}   # outside the polygon
+                ...
+            }
+            over "industrial" {
+                over "rel_5182708" {                       # Nordelec: OSM says 4 levels, the real building has 8
+                    custom double city:height = 33.6
+                    custom int city:levels = 8
+                }
+            }
         }
-        def Xform "allez_up_silo_1" {              # not in OSM: hand-added
-            custom token city:asset = "silo"
-            custom double city:height = 38
-            custom point3f[] city:outline = [(108.665, 230.527, 0), ...]
-            ...
+        over "t_ep02_nm02" {
+            over "industrial" {
+                def Xform "allez_up_silo_1" {              # not in OSM: hand-added, under the tile that holds it
+                    custom token city:asset = "silo"
+                    custom double city:height = 38
+                    custom point3f[] city:outline = [(49.112, 28.866, 0), ...]    # tile-local
+                    ...
+                }
+                ...
+            }
         }
         ...
     }
     def Xform "boundary" {                         # the diorama slab and the clip polygon of roads, water, rails
         custom token city:asset = "boundary"
-        custom point3f[] city:outline = [(-335.221, -266.868, 0), (-335.221, 222.39, 0), ...]
+        custom point3f[] city:outline = [(1605.379, -2468.531, 0), (1605.379, -1979.272, 0), ...]    # island meters
         ...
     }
 }
@@ -202,28 +224,19 @@ and after:
 *Left: the OSM layer alone. Right: the same prim with the two opinions of the selection layer. The "before" asset is
 built from the OSM parameters in a scratch directory by `examples/render_readme_figures.py`.*
 
-### 3. The scene: a sublayer stack
+### 3. The scene: a sublayer stack of tiles
 
-`build/psc/scene/scene.usda` is assembled by `scad-city scene`. Generated layers are strongest, the selection layer
-(and through it the OSM layer) is weakest:
+`build/psc/scene/scene.usda` is assembled by `scad-city scene`. The generated tile layers are strongest, the selection
+layer (and through it the OSM layers) is weakest:
 
 ```usda
 #usda 1.0
 (
     subLayers = [
-        @./layers/ground.usda@,
-        @./layers/water.usda@,
-        @./layers/roads.usda@,
-        ...
-        @./layers/residential.usda@,
-        @./layers/vegetation.usda@,
-        ...
-        @./layers/vehicles.usda@,
-        @./layers/people.usda@,
-        @./layers/critters.usda@,
-        @./layers/boats.usda@,
-        @./layers/garden_ground.usda@,
-        @./layers/gardens.usda@,
+        @./tiles/t_ep01_nm03.usda@,
+        @./tiles/t_ep02_nm03.usda@,
+        @./tiles/t_ep01_nm02.usda@,
+        @./tiles/t_ep02_nm02.usda@,
         @../../../scenes/psc/scene.usda@
     ]
     upAxis = "Z"
@@ -231,13 +244,44 @@ built from the OSM parameters in a scratch directory by `examples/render_readme_
 def Xform "World" { def Scope "cameras" { ... } def "lights" { def DistantLight "sun" ... } def Xform "backdrop" ... }
 ```
 
-One layer per asset type: mute `vehicles.usda` and the cars are gone, replace `roads.usda` and only roads change.
-The cameras (`iso`, `top`, `close`, `close_street`, `canal`, `landmark`, `block`) are computed from the scene data at
-plan time and written into this file.
+One layer per tile: mute `tiles/t_ep02_nm03.usda` and that kilometer is gone (its proxy too), rebuild it alone with
+`uvx ninja -f build/psc/scene.ninja tile_t_ep02_nm03`. The cameras (`iso`, `top`, `close`, `close_street`, `canal`,
+`landmark`, `block`) are computed from the scene data at plan time and written into this file, in island coordinates.
+
+A tile layer, trimmed. The layer prims carry the render purpose and point at the tile's `proxy`, which sits outside every
+payload:
+
+```usda
+def Xform "World" { def Xform "tiles" {
+    def Xform "t_ep01_nm03" ( kind = "assembly" ) {
+        double3 xformOp:translate = (1000, -3000, 0)
+        def Xform "industrial" ( kind = "group" ) {
+            uniform token purpose = "render"                       # inherited by the `render` children, not by `guide`
+            custom rel proxyPrim = </World/tiles/t_ep01_nm03/proxy>
+            over "rel_5182708" { def Xform "render" ( ... ) { ... } }     # section 5
+        }
+        ...
+        def Xform "proxy" {                                        # crude colored shapes, no payload
+            uniform token purpose = "proxy"
+            def Mesh "buildings" { ... primvars:displayColor = [...] (interpolation = "uniform") ... }   # boxes
+            def Mesh "water" { ... }   def Mesh "green" { ... }   def Mesh "ground" { ... }
+        }
+    }
+} }
+```
+
+`usdview` shows the `proxy` and `default` purposes and hides `render` by default: a freshly opened stage shows the tile
+proxies, and *Display > Display Purposes > Render* (and *Load* on a tile) shows the real geometry. `scad-city render` and
+the `usdrecord` calls in this README pass `--purposes render`.
+
+![The same test block as tile proxies: colored boxes, water, green and a ground quad](docs/images/psc-proxy.png)
+
+*The tile proxies of `psc`, 2,600 triangles in all (`scad-city render STAGE -o X.png --proxy`). They are generated from the OSM data at plan time and
+stay visible when the tile's payloads are not loaded.*
 
 ### 4. An asset interface with a variant set
 
-`build/psc/assets/building_industrial/rel_5182708.usda` is the interface of one building. It holds no geometry, only
+`build/psc/assets/building_industrial/t_ep01_nm03/rel_5182708.usda` is the interface of one building. It holds no geometry, only
 a `variant` variant set whose variants payload the tessellated meshes, and the metadata to regenerate it:
 
 ```usda
@@ -247,7 +291,7 @@ def Xform "rel_5182708" (
         string kind = "footprint"
         dictionary params = { double height = 33.6  int levels = 8  string style = "auto" ... }
         int seed = 0
-        string command = '["asset", "build/psc/params/building_industrial/rel_5182708.json", ...]'
+        string command = '["asset", "build/psc/params/building_industrial/t_ep01_nm03/rel_5182708.json", ...]'
     } }
     kind = "component"
     variants = { string variant = "brick_mill_heritage" }
@@ -274,16 +318,16 @@ rebuild the file without the ninja graph.
 
 ### 5. A render prim: a reference plus a variant choice
 
-The scene layers add a `render` child under each OSM prim. For the Nordelec (in `build/psc/scene/layers/industrial.usda`)
-and for a tree from the shared, instanced library (`layers/vegetation.usda`):
+The tile layers add a `render` child under each OSM prim. For the Nordelec (in `build/psc/scene/tiles/t_ep01_nm03.usda`)
+and for a tree from the shared, instanced library (`tiles/t_ep01_nm02.usda`):
 
 ```usda
 over "rel_5182708" {
     def Xform "render" (
-        add references = @../../assets/building_industrial/rel_5182708.usda@
+        add references = @../../assets/building_industrial/t_ep01_nm03/rel_5182708.usda@
         variants = { string variant = "modern_shed_loading_docks" }     # choice made at plan time
     ) {
-        double3 xformOp:translate = (-21.592, -52.874, 0)
+        double3 xformOp:translate = (918.898, 745.463, 0)       # tile-local
         ...
     }
 }
@@ -393,7 +437,7 @@ The selection layer view: selected prims in full color, deactivated ones faded, 
 ```sh
 # 1. Download the OSM data of a bounding box (south,west,north,east); cached in build/osm/psc.json
 uv run scad-city download --area psc --bbox 45.4812,-73.5695,45.4888,-73.5555
-# 2. Build scenes/psc/osm.usda: guide polygons + generated trees, poles, cars, people
+# 2. Build scenes/psc/osm.usda + osm/<tile>.usdc: guide polygons + generated trees, poles, cars, people
 uv run scad-city import --area psc
 # 3. Select what to build: everything outside the polygon is deactivated (scenes/psc/scene.usda)
 uv run scad-city select --area psc \
@@ -411,16 +455,16 @@ The polygon follows the Lachine Canal (the water is part of the diorama, with it
 and Autoroute 15. The downloaded box holds about 3,500 residential buildings, 8,700 trees and 4,500 road segments;
 the polygon keeps about 1,000 buildings, 2,250 trees and 1,060 road segments, around 3.9 million triangles
 (`stats.txt`, or `uv run scad-city stats build/psc-full/scene/scene.usda`). Rough times on a 24-thread desktop:
-import 4-5 minutes, select about 1 minute, `uvx ninja -f full.ninja` about 7 minutes. The full scene is meant to be
+import 4-5 minutes, select about 1 minute, `uvx ninja -f full.ninja` about 9 minutes (7 tiles). The full scene is meant to be
 looked at in pieces: the 3.9 M triangles are above the budget of the test block (see [`docs/DESIGN.md`](docs/DESIGN.md)).
 
 ```sh
 uv run scad-city download --area psc-full --bbox 45.4745,-73.5760,45.4925,-73.5440   # ~36 MB cache, about a minute
-uv run scad-city import --area psc-full      # -> scenes/psc-full/osm.usdc (4-5 min)
+uv run scad-city import --area psc-full      # -> scenes/psc-full/osm.usda + osm/<tile>.usdc (4-5 min)
 
 uv run scad-city select --area psc-full --keep-polygon "45.47676,-73.57742 45.48416,-73.56845 45.48507,-73.56709 45.48535,-73.56637 45.48700,-73.56359 45.48729,-73.56394 45.48798,-73.56270 45.48822,-73.56168 45.49135,-73.55594 45.49105,-73.55532 45.49067,-73.55496 45.49031,-73.55480 45.48929,-73.55505 45.49056,-73.55675 45.48710,-73.55640 45.48440,-73.55670 45.48230,-73.55790 45.48060,-73.56020 45.47720,-73.56600 45.47630,-73.57010 45.47590,-73.57550 45.47621,-73.57550 45.47650,-73.57686 45.47597,-73.57742"
 
-uvx ninja -f full.ninja                      # -> build/psc-full/ (about 7 min)
+uvx ninja -f full.ninja                      # -> build/psc-full/ (about 9 min)
 ```
 
 ### Edit the selection
@@ -439,13 +483,13 @@ Or edit `scenes/psc/scene.usda` in a text editor, or deactivate prims in `usdvie
 
 ### Switch a variant live
 
-In `usdview`, select a tree's `render` prim (for example `/World/vegetation/node_2401023344/render`) and change its
+In `usdview`, select a tree's `render` prim (for example `/World/tiles/t_ep01_nm02/vegetation/node_2401023344/render`) and change its
 `variant` variant set in the Metadata/Composition panel. From Python, with the `usd-core` that `uv` installed:
 
 ```python
 from pxr import Usd
 stage = Usd.Stage.Open("build/psc/scene/scene.usda")
-vs = stage.GetPrimAtPath("/World/vegetation/node_2401023344/render").GetVariantSets().GetVariantSet("variant")
+vs = stage.GetPrimAtPath("/World/tiles/t_ep01_nm02/vegetation/node_2401023344/render").GetVariantSets().GetVariantSet("variant")
 print(vs.GetVariantNames()); vs.SetVariantSelection("conifer_tall")   # session layer only; stage.Export(...) to keep it
 ```
 
@@ -527,7 +571,7 @@ not included.
 ## Credits and licenses
 
 - Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the
-  [ODbL](https://opendatacommons.org/licenses/odbl/). Anything derived from the data (the `osm.usd*` layers and the
+  [ODbL](https://opendatacommons.org/licenses/odbl/). Anything derived from the data (the `osm.usda` and `osm/*.usdc` layers and the
   scenes built from them) carries the same attribution.
 - Elevation: [MRDEM-30](https://canelevation-dem.s3.ca-central-1.amazonaws.com/mrdem-30/mrdem-30-dtm.tif) bare-earth DTM,
   © Natural Resources Canada, under the [Open Government Licence – Canada](https://open.canada.ca/en/open-government-licence-canada).

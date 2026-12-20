@@ -29,22 +29,22 @@ uv run scad-city select --area psc --keep-polygon "lat,lon lat,lon ..."  # repla
 or edit `scenes/psc/scene.usda` in a text editor (it is plain USD):
 
 ```usda
-over "World" { over "residential" { over "way_123" ( active = false ) {} } }     # deselect
-over "World" { over "industrial" { over "rel_5182708" { custom int city:levels = 8 } } }   # override
+over "World" { over "tiles" { over "t_ep01_nm03" { over "residential" { over "way_123" ( active = false ) {} } } } }   # deselect
+over "World" { over "tiles" { over "t_ep01_nm03" { over "industrial" { over "rel_5182708" { custom int city:levels = 8 } } } } }   # override
 ```
 
 or deactivate prims in usdview and save the edit target (the selection layer). Hand-added prims work
-too: an `Xform` with `custom token city:asset = "tree"` and a translate (points), or a `city:outline` /
+too, under the tile that holds them (`/World/tiles/<tile>/<layer>/<name>`, tile-local meters; `guide.add_hand_shape` does that): an `Xform` with `custom token city:asset = "tree"` and a translate (points), or a `city:outline` /
 child `guide` mesh for polygons. Then `uvx ninja`: only what changed is rebuilt. `--keep-polygon`
 also writes `/World/boundary`, the polygon the diorama slab follows and the roads, ground, water and
-railway are clipped to. Re-running `import` only rewrites the OSM layer (`osm.usda` or `osm.usdc`); your selection layer stays.
+railway are clipped to. Re-running `import` only rewrites the OSM layers (`osm.usda` + `osm/<tile>.usdc`); your selection layer stays.
 
 Tests (offline, a few seconds): `uv run pytest`.
 
 ## Hand-added prims (example: the Allez Up silos)
 
 The Allez Up climbing silos are not in OpenStreetMap, so they live in the selection layer as hand-added
-prims (`scenes/psc/scene.usda`, `/World/industrial/allez_up_silo_1..4`): four touching 9 m silos, 38 m tall,
+prims (`scenes/psc/scene.usda`, `/World/tiles/t_ep02_nm02/industrial/allez_up_silo_1..4` (the tile that holds them)): four touching 9 m silos, 38 m tall,
 against the canal-side wall of the gym (OSM way 54856753). A hand-added footprint is an `Xform` with
 `custom token city:asset = "silo"`, `city:height` and a `city:outline` ring (plus a flat `guide` mesh to see
 it); it has no `city:osmId`. `select --keep-polygon` never removes hand-added prims, and re-importing never
@@ -133,7 +133,7 @@ build/psc/scene/scene_animated.usda -o strip.png`). The opt-in `uvx ninja sun_gi
 3 MB. The 1800 frames are NOT rendered by default:
 
 ```sh
-mkdir -p build/psc/renders/sun && /path/to/OpenUSD/bin/usdrecord --disableCameraLight --camera /World/cameras/iso -w 1280 \
+mkdir -p build/psc/renders/sun && /path/to/OpenUSD/bin/usdrecord --disableCameraLight --purposes render --camera /World/cameras/iso -w 1280 \
   --frames 0:1799 build/psc/scene/scene_animated.usda build/psc/renders/sun/frame.####.png
 ffmpeg -framerate 60 -i build/psc/renders/sun/frame.%04d.png -c:v libx264 -pix_fmt yuv420p build/psc/renders/sun.mp4
 ```
@@ -147,7 +147,7 @@ writes a `visibility.timeSamples` for each one on its `render/geo/lit_windows` p
 (`LIT_ELEVATION` in `sun.py`), `invisible` otherwise. In `psc`: lit from frame 0 to 87, and from 1712 to 1799. To see it, render a frame near the end:
 
 ```sh
-/path/to/OpenUSD/bin/usdrecord --disableCameraLight --camera /World/cameras/close_street --frames 1790 \
+/path/to/OpenUSD/bin/usdrecord --disableCameraLight --purposes render --camera /World/cameras/close_street --frames 1790 \
   build/psc/scene/scene_animated.usda x.png
 ```
 
@@ -205,7 +205,7 @@ or copy `full.ninja` (it only sets `area = <name>`) and run `uvx ninja -f <copy>
 | `assets list` | registered asset types, in OSM matching order, with layer and kind |
 | `assets describe TYPE` | params, layer, kind, OSM queries of an asset type |
 | `download --area NAME --bbox S,W,N,E [--force]` | download and cache all raw OSM data of the bbox (Overpass): `build/osm/<area>.json` + `<area>.meta.json`; nothing is downloaded when the cache exists |
-| `import --area NAME [--bbox S,W,N,E] [--format auto\|usda\|usdc] [--seed N]` | build `scenes/<area>/osm.usda` from the cache (flat guides for every element, plus generated trees/lamps/benches); downloads first if the cache is missing |
+| `import --area NAME [--bbox S,W,N,E] [--format auto\|usda\|usdc] [--seed N]` | build `scenes/<area>/osm.usda` + `osm/<tile>.usdc` (one layer per 1 km tile) from the cache, one Overpass JSON or the tile folder `build/osm/<area>/` (flat guides for every element, plus generated trees/lamps/benches); downloads first if the cache is missing |
 | `analyze --area NAME [--json FILE] [--top N]` | which asset type handles each cached OSM element; unhandled ones grouped by main tag (to find objects to model next) |
 | `fetch ...` | deprecated: `download` + `import` |
 | `select --area NAME [--keep-polygon "lat,lon ..."] [--deactivate P...] [--activate P...] [--set P param=value]` | edit the selection layer `scenes/<area>/scene.usda` without touching other opinions |
@@ -215,14 +215,14 @@ or copy `full.ninja` (it only sets `area = <name>`) and run `uvx ninja -f <copy>
 | `plan scenes/<area>/scene.usda [-o build/<area>/scene.ninja] [--depfile F]` | compose the layer, randomize params, write `build/<area>/params/**.json` and the inner ninja file |
 | `asset SPEC.json... (-o X.usda \| --outdir DIR)` | build assets (all variants) from param specs; run by ninja |
 | `library SPEC.json -o X.usda` | same as `asset`, for shared instanced libraries (trees, lamps, ...) |
-| `layer MANIFEST.json -o X.usda` | write a scene layer (`/World/<layer>/...` referencing assets) |
-| `scene SCENE.json LAYER... -o X.usda` | scene root: sublayers, cameras, lights |
+| `tile MANIFEST.json -o X.usda` | write the scene layer of one tile (`/World/tiles/<tile>/<layer>/...` referencing assets, plus the tile `proxy`) |
+| `scene SCENE.json TILE_LAYER... -o X.usda` | scene root: sublayers, cameras, lights |
 | `generate TYPE [-p k=v]... [--seed N] -o X.usda` | one standalone sample asset |
 | `sheet [TYPE] [-n 12] [--seed N] [-p k=v]... [-o X.usda] [--png X.png] [--update X.usda]` | contact sheet of randomized samples; `--update` regenerates a sheet from the parameters stored in it |
-| `render STAGE -o X.png [--camera /World/cameras/iso] [-w 1280] [--guides]` | render with `usdrecord` (Storm); `--guides` shows the flat OSM guides |
+| `render STAGE -o X.png [--camera /World/cameras/iso] [-w 1280] [--guides]` | render with `usdrecord` (Storm, `--purposes render`: the scene geometry, not the tile proxies); `--guides` also shows the flat OSM guides |
 | `selection-view SCENE_JSON -o X.usda` | stage over the selection layer with cameras (ninja renders it as `selection.png`) |
 | `regen FILE` | re-run the command stored in the file's layer metadata |
-| `stats STAGE` | triangle count per scene layer |
+| `stats STAGE` | triangle count per scene layer (summed over tiles) and of the tile proxies |
 
 Typical development loop for an asset type:
 
@@ -235,17 +235,21 @@ uv run scad-city sheet tree --seed 2 -o build/sheets/tree.usda            # new 
 ## USD structure
 
 ```
-scenes/<area>/osm.usda[c]                    /World/<layer>/<name>: Xform (city:asset, city:osmId, city:<param>...)
-                                             + child Mesh `guide` (purpose guide: flat polygon/ribbon/disc)
-scenes/<area>/scene.usda                     selection layer: sublayers osm, `over`s (active=false, overrides),
-                                             /World/boundary
-build/<area>/assets/<type>/<key>.usda        interface layer: /<key> (kind = component) with a `variant`
+scenes/<area>/osm.usda                       sublayers osm/<tile>.usdc; carries origin / bbox / seed / command
+scenes/<area>/osm/<tile>.usdc                /World/tiles/<tile> (Xform, kind assembly, translate = south-west corner)
+                                             /<layer> (kind group) /<name>: Xform (city:asset, city:osmId, city:<param>...,
+                                             tile-local meters) + child Mesh `guide` (purpose guide: flat polygon/ribbon/disc)
+scenes/<area>/scene.usda                     selection layer: sublayers osm.usda, `over`s (active=false, overrides),
+                                             hand-added prims under their tile, /World/boundary (island meters)
+build/<area>/assets/<type>/<tile>/<key>.usda interface layer: /<key> (kind = component) with a `variant`
                                       variant set (named variants: round, conifer_tall, ...); each variant
-                                      payloads <key>.vN.usdc (N = variant index)
-build/<area>/assets/<type>/<key>.vN.usdc     geometry of variant N: /geo/mesh (vertex colors, no materials); buildings add
+                                      payloads <key>.vN.usdc (N = variant index). Shared libraries of instanced types:
+                                      assets/<type>/<type>.usda
+build/<area>/assets/<type>/<tile>/<key>.vN.usdc  geometry of variant N: /geo/mesh (vertex colors, no materials); buildings add
                                              /geo/lit_windows (emissive material, invisible, switched on by sun.usda)
-build/<area>/scene/layers/<layer>.usda       overs on the OSM prims: <prim>/render references the asset
-build/<area>/scene/scene.usda                sublayers: generated layers (strongest), selection layer (-> osm);
+build/<area>/scene/tiles/<tile>.usda         tile + layer prims (purpose render, proxyPrim -> the tile proxy), <prim>/render
+                                             references the asset, /World/tiles/<tile>/proxy (purpose proxy, no payload)
+build/<area>/scene/scene.usda                sublayers: tile layers (strongest), selection layer (-> osm);
                                              /World/cameras/{iso,top,canal,landmark,block,close,close_street}, lights, backdrop
 build/<area>/scene/{sun,scene_animated}.usda animated sun (+ lit windows) and its root layer
 build/<area>/sheets/<type>.usda              contact sheet: /World/items/<label_variantname>, labels, cameras
@@ -254,10 +258,10 @@ build/<area>/sheets/<type>.usda              contact sheet: /World/items/<label_
 - **Asset kinds.** *footprint* (buildings): one asset per footprint, variants are alternative
   styles on the same ground shape. *instanced* (tree, street_lamp, bench): one shared library
   per type; every `render` prim references it (`instanceable`) and picks a variant by name.
-  *aggregate* (ground, water, road, railway): one mesh for the whole layer.
-- **Scene layers**: ground, water, railway, roads, industrial, civic, commercial, residential,
+  *aggregate* (ground, water, road, railway): one mesh per tile and layer, clipped at the tile edge (the cut is made by `plan`).
+- **Scene layers** (the `<layer>` level under each tile): ground, water, railway, roads, industrial, civic, commercial, residential,
   vegetation, street_furniture, utilities, hv_lines, barriers, steps, leisure, vehicles, people, critters, boats,
-  garden_ground, gardens. One USD layer each, so they can be muted/replaced independently.
+  garden_ground, gardens. One prim per tile each; a tile's scene layer file holds all of them, so a tile can be muted, replaced or rebuilt alone.
 - **Variants.** In usdview, select a tree's `render` prim and change its `variant` variant set: the
   geometry switches live. For a building, the variants share the same ground footprint.
 - **Metadata** (so a stage can rebuild itself): asset root prims carry
