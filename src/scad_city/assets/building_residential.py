@@ -69,6 +69,7 @@ def add_person(b, variant, x, y, z, angle):
 
 class ResidentialBuilding(BuildingBase):
     name = "building_residential"
+    flat_roofed = True
     layer = "residential"
     height_range = (7.0, 11.5)
     palette = palette.BRICK + palette.CREAM[:2]
@@ -124,7 +125,7 @@ class ResidentialBuilding(BuildingBase):
             self.siding_lines(ctx, b, front)
         o = edge_point(front, front.L / 2)
         for fl in range(1, ctx.floors):  # string courses
-            b.box(o, front.t, fn, -front.L / 2, front.L / 2, -0.05, 0.12, fl * hf - 0.15, fl * hf + 0.15, st.cornice)
+            b.box(o, front.t, fn, -front.L / 2, front.L / 2, -0.05, 0.12, fl * hf - 0.15, fl * hf + 0.15, st.cornice, skip=("back",))
         # bracketed cornice on the front (and the back)
         for e in ctx.edges:
             if e.idx == front.idx or (e.L > 4.5 and e.n[0] * fn[0] + e.n[1] * fn[1] < -0.9):
@@ -133,7 +134,7 @@ class ResidentialBuilding(BuildingBase):
         if side is not None:  # corner lot: string courses + bracketed cornice on the secondary street side
             so = edge_point(side, side.L / 2)
             for fl in range(1, ctx.floors):
-                b.box(so, side.t, side.n, -side.L / 2, side.L / 2, -0.05, 0.12, fl * hf - 0.15, fl * hf + 0.15, st.cornice)
+                b.box(so, side.t, side.n, -side.L / 2, side.L / 2, -0.05, 0.12, fl * hf - 0.15, fl * hf + 0.15, st.cornice, skip=("back",))
             brackets(b, side, st, ctx.h, color=st.cornice)
         if front.L < 4.5:
             return
@@ -220,14 +221,14 @@ class ResidentialBuilding(BuildingBase):
         door(b, e, s, 1.2, 2.3, st, z0=0.7)
         o = edge_point(e, s)
         for i in range(3):  # stoop: three chunky steps
-            b.box(o, e.t, e.n, -1.0, 1.0, 0.0, 0.34 * (3 - i) + 0.35, 0.0, 0.23 * (i + 1), st.conc)
+            b.box(o, e.t, e.n, -1.0, 1.0, 0.0, 0.34 * (3 - i) + 0.35, 0.0, 0.23 * (i + 1), st.conc, skip=("back",))
         ctx.perches.append(("step", s, 0.55, 0.46))  # second step: top z 0.46, 0.7 m deep
         z = 3.0
-        b.box(o, e.t, e.n, -1.0, 1.0, -0.05, 0.9, 2.95, 3.05, st.cornice)  # little hood
+        b.box(o, e.t, e.n, -1.0, 1.0, -0.05, 0.9, 2.95, 3.05, st.cornice, skip=("back",))  # little hood
         for sgn in (-1, 1):
             b.bar((o[0] + e.t[0] * sgn * 0.95 + e.n[0] * 0.8, o[1] + e.t[1] * sgn * 0.95 + e.n[1] * 0.8, 0.0),
                   (o[0] + e.t[0] * sgn * 0.95 + e.n[0] * 0.8, o[1] + e.t[1] * sgn * 0.95 + e.n[1] * 0.8, 2.95), 0.07,
-                  st.stair)
+                  st.stair, ends=False)
         del z
 
     def stair(self, ctx, b, kind, side):
@@ -270,12 +271,12 @@ class ResidentialBuilding(BuildingBase):
     def landing(self, ctx, b, s0, s1, r0, r1, z, iron):
         st, e = ctx.st, ctx.front
         o = edge_point(e, 0)
-        b.box(o, e.t, e.n, s0, s1, r0, r1, z - 0.16, z, shade(iron, 1.2))
+        b.box(o, e.t, e.n, s0, s1, r0, r1, z - 0.16, z, shade(iron, 1.2), skip=("back",))
         # beam under the landing + posts at the corners
         b.box(o, e.t, e.n, s0, s1, r1 - 0.08, r1, z - 0.32, z - 0.16, iron)
         for s in (s0 + 0.05, s1 - 0.05):
             P = (o[0] + e.t[0] * s + e.n[0] * (r1 - 0.06), o[1] + e.t[1] * s + e.n[1] * (r1 - 0.06))
-            b.box(P, e.t, e.n, -0.04, 0.04, -0.04, 0.04, 0.0, z - 0.16, iron)
+            b.box(P, e.t, e.n, -0.04, 0.04, -0.04, 0.04, 0.0, z - 0.16, iron, skip=("top",))
         iron_rail(b, o, e.t, e.n, s0, s1, r0, r1, z, iron, sides=("front", "left", "right"))
 
     def balconies(self, ctx, b, plan):
@@ -296,13 +297,13 @@ class ResidentialBuilding(BuildingBase):
         w = min(w, e.L - 1.2)
         s = min(max(s, w / 2 + 0.3), e.L - w / 2 - 0.3)
         o = edge_point(e, 0)
-        b.box(o, e.t, e.n, s - w / 2, s + w / 2, 0.0, 1.5, z - 0.3, z, st.trim)
+        b.box(o, e.t, e.n, s - w / 2, s + w / 2, 0.0, 1.5, z - 0.3, z, st.trim, skip=("back",))
         iron_rail(b, o, e.t, e.n, s - w / 2, s + w / 2, 0.0, 1.5, z, st.stair)
         ctx.perches.append(("balcony", s, w, z))
         if door_on:
             door(b, e, s, 1.1, 2.2, st, z0=z, color=st.door)
         else:
-            b.box(o, e.t, e.n, s - w / 2, s + w / 2, 0.0, 1.5, z - 0.3, z - 0.1, shade(st.trim, 0.8))
+            b.box(o, e.t, e.n, s - w / 2, s + w / 2, 0.0, 1.5, z - 0.3, z - 0.1, shade(st.trim, 0.8), skip=("back",))
 
     def porch(self, ctx, b, plan):
         st, e = ctx.st, ctx.front

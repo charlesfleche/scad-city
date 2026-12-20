@@ -22,7 +22,8 @@ from collections import namedtuple
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 
-from ..mesh import extrude_geom
+from ..mesh import extrude_geom, flat_parts
+from ..trim import extrude_geom_nb
 from ..palette import hex_color, shade
 from .base import AssetType, Param, Part
 
@@ -150,15 +151,18 @@ class Builder:
                 P.reverse()
             r.poly(P)
 
-    def box(self, o, t, n, s0, s1, r0, r1, z0, z1, color, bottom=False):
+    def box(self, o, t, n, s0, s1, r0, r1, z0, z1, color, bottom=False, skip=()):
+        """Box in the (o, t, n) frame, no bottom unless asked. `skip` drops hidden faces by name:
+        top, back (r0 side, usually buried in a wall), right (s1), front (r1), left (s0)."""
         def p(s, r, z):
             return (o[0] + t[0] * s + n[0] * r, o[1] + t[1] * s + n[1] * r, z)
         pts = [p(s0, r0, z0), p(s1, r0, z0), p(s1, r1, z0), p(s0, r1, z0),
                p(s0, r0, z1), p(s1, r0, z1), p(s1, r1, z1), p(s0, r1, z1)]
-        faces = [[4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]
+        faces = {"top": [4, 5, 6, 7], "back": [0, 1, 5, 4], "right": [1, 2, 6, 5], "front": [2, 3, 7, 6], "left": [3, 0, 4, 7]}
+        fl = [f for k, f in faces.items() if k not in skip]
         if bottom:
-            faces.append([0, 3, 2, 1])
-        self.solid(pts, faces, color)
+            fl.append([0, 3, 2, 1])
+        self.solid(pts, fl, color)
 
     def quad(self, o, t, n, s0, s1, r, z0, z1, color):
         """Single-sided panel on the facade plane (normal = n)."""
@@ -166,15 +170,16 @@ class Builder:
             return (o[0] + t[0] * s + n[0] * r, o[1] + t[1] * s + n[1] * r, z)
         self._r(color).poly([p(s0, z0), p(s1, z0), p(s1, z1), p(s0, z1)])
 
-    def prism(self, o, u, v, prof, w0, w1, color):
-        """Convex profile `prof` [(a, z)] in the (u, z) plane at origin o, extruded along v."""
+    def prism(self, o, u, v, prof, w0, w1, color, back=True):
+        """Convex profile `prof` [(a, z)] in the (u, z) plane at origin o, extruded along v.
+        `back=False` drops the side from the last profile point to the first (e.g. the face against a wall)."""
         k = len(prof)
 
         def p(a, z, w):
             return (o[0] + u[0] * a + v[0] * w, o[1] + u[1] * a + v[1] * w, z)
         pts = [p(a, z, w0) for a, z in prof] + [p(a, z, w1) for a, z in prof]
         faces = [list(range(k)), list(range(k, 2 * k))]
-        faces += [[i, (i + 1) % k, k + (i + 1) % k, k + i] for i in range(k)]
+        faces += [[i, (i + 1) % k, k + (i + 1) % k, k + i] for i in range(k if back else k - 1)]
         self.solid(pts, faces, color)
 
     def poly(self, pts, color, up=None):
@@ -360,7 +365,8 @@ def window(b, e, s, z0, w, h, st, border=0.22, sill=True, mullion=True, rng=None
     o = edge_point(e, s)
     t, n = e.t, e.n
     hw = w / 2 + border
-    b.box(o, t, n, -hw, hw, -0.1, depth, z0 - border, z0 + h + border, st.frame)
+    b.box(o, t, n, -hw, hw, -0.1, depth, z0 - border, z0 + h + border, st.frame,
+          skip=("back", "top") if lintel else ("back",))  # back is in the wall; the lintel sits on the top
     glass = st.glass
     if rng is not None and st.glass_alt and rng.random() < 0.12:
         glass = st.glass_alt
@@ -372,16 +378,16 @@ def window(b, e, s, z0, w, h, st, border=0.22, sill=True, mullion=True, rng=None
         b.quad(o, t, n, -0.06, 0.06, depth + 0.04, z0, z0 + h, st.frame)
         b.quad(o, t, n, -w / 2, w / 2, depth + 0.04, z0 + h * 0.5 - 0.06, z0 + h * 0.5 + 0.06, st.frame)
     if sill:
-        b.box(o, t, n, -hw - 0.15, hw + 0.15, -0.1, depth + 0.28, z0 - border - 0.22, z0 - border, st.trim)
+        b.box(o, t, n, -hw - 0.15, hw + 0.15, -0.1, depth + 0.28, z0 - border - 0.22, z0 - border, st.trim, skip=("back",))
     if lintel:
-        b.box(o, t, n, -hw - 0.2, hw + 0.2, -0.1, depth + 0.2, z0 + h + border, z0 + h + border + 0.24, st.trim)
+        b.box(o, t, n, -hw - 0.2, hw + 0.2, -0.1, depth + 0.2, z0 + h + border, z0 + h + border + 0.24, st.trim, skip=("back",))
 
 
 def door(b, e, s, w, h, st, z0=0.0, color=None, border=0.25):
     o = edge_point(e, s)
     t, n = e.t, e.n
     hw = w / 2 + border
-    b.box(o, t, n, -hw, hw, -0.1, 0.35, z0, z0 + h + border, st.trim)
+    b.box(o, t, n, -hw, hw, -0.1, 0.35, z0, z0 + h + border, st.trim, skip=("back",))
     b.quad(o, t, n, -w / 2, w / 2, 0.37, z0, z0 + h, color or st.door)
 
 
@@ -398,7 +404,7 @@ def iron_flight(b, o, u, v, n, run, rise, z0, width, color, tread=None, rail_sid
     tread = tread or shade(color, 1.25)
     for i in range(n):
         top = z0 + (i + 1) * rise
-        b.box(P(i * run, 0, 0), u, v, 0, run + 0.01, 0, width, top - 0.07, top, tread)
+        b.box(P(i * run, 0, 0), u, v, 0, run + 0.01, 0, width, top - 0.07, top, tread, skip=("back", "right", "front"))  # sides: stringers
     L = n * run
     # stringers: slanted plates under the treads
     for w in (0.0, width - 0.09):
@@ -409,9 +415,9 @@ def iron_flight(b, o, u, v, n, run, rise, z0, width, color, tread=None, rail_sid
         for i in range(0, n, baluster_every):
             top = z0 + (i + 1) * rise
             a = (i + 0.5) * run
-            b.box(P(a, w, 0), u, v, -0.035, 0.035, -0.035, 0.035, top, top + rail_h - 0.06, color)
-        b.bar(P(0, w, z0 + rise + rail_h), P(L, w, z0 + n * rise + rail_h), 0.13, color, 0.1)
-        b.bar(P(0, w, z0 + rise + 0.3), P(L, w, z0 + n * rise + 0.3), 0.08, color, 0.06)
+            b.box(P(a, w, 0), u, v, -0.035, 0.035, -0.035, 0.035, top, top + rail_h - 0.06, color, skip=("top",))
+        b.bar(P(0, w, z0 + rise + rail_h), P(L, w, z0 + n * rise + rail_h), 0.13, color, 0.1, ends=False)
+        b.bar(P(0, w, z0 + rise + 0.3), P(L, w, z0 + n * rise + 0.3), 0.08, color, 0.06, ends=False)
         for a in (0.1, L - 0.1):
             zt = z0 + rise + a / run * rise
             b.box(P(a, w, 0), u, v, -0.07, 0.07, -0.07, 0.07, zt, zt + rail_h + 0.05, color)
@@ -435,21 +441,21 @@ def iron_spiral(b, c, o, u, v, R, n, rise, z0, a_start, a_end, color, rail_h=0.9
                 for r in (r_in, R):
                     pts.append(P(ca + r * math.cos(a), cw + r * math.sin(a), z))
         # order: z-low: (a0,rin),(a0,R),(a1,rin),(a1,R) ; z-high same
-        faces = [[4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5], [0, 1, 3, 2]]
+        faces = [[4, 5, 7, 6], [1, 3, 7, 5]]  # top + outer edge (ends touch the neighbours, the inner edge is in the pole)
         b.solid(pts, faces, tread)
-        am = (a0 + a1) / 2
-        for aa in (a0 + (a1 - a0) * 0.5,):
+        if i % 2 == 0 or i == n - 1:  # a baluster every other step
+            aa = (a0 + a1) / 2
             x, y = ca + (R - 0.04) * math.cos(aa), cw + (R - 0.04) * math.sin(aa)
-            b.box(P(x, y, 0), u, v, -0.035, 0.035, -0.035, 0.035, z1, z1 + rail_h - 0.05, color)
+            b.box(P(x, y, 0), u, v, -0.035, 0.035, -0.035, 0.035, z1, z1 + rail_h - 0.05, color, skip=("top",))
         # handrail segment
         z_a, z_b = z0 + i * rise + rail_h + rise, z1 + rail_h
         b.bar(P(ca + (R - 0.04) * math.cos(a0), cw + (R - 0.04) * math.sin(a0), z_a),
-              P(ca + (R - 0.04) * math.cos(a1), cw + (R - 0.04) * math.sin(a1), z_b), 0.13, color, 0.1)
+              P(ca + (R - 0.04) * math.cos(a1), cw + (R - 0.04) * math.sin(a1), z_b), 0.13, color, 0.1, ends=False)
     zt = z0 + n * rise + rail_h
     b.column(P(ca, cw, 0)[:2], 0.17, 0.17, z0, zt, color, n=6)
 
 
-def iron_rail(b, o, t, nrm, s0, s1, r0, r1, z, color, h=0.95, sides=("front", "left", "right"), gap=0.75):
+def iron_rail(b, o, t, nrm, s0, s1, r0, r1, z, color, h=0.95, sides=("front", "left", "right"), gap=0.9):
     """Balcony railing on the rectangle s in [s0,s1], r in [r0,r1] (r = outward), standing at height z."""
     P = _pt(o, t, nrm)
 
@@ -459,8 +465,8 @@ def iron_rail(b, o, t, nrm, s0, s1, r0, r1, z, color, h=0.95, sides=("front", "l
         for i in range(k + 1):
             f = i / k
             x, y = pa[0] + (pb[0] - pa[0]) * f, pa[1] + (pb[1] - pa[1]) * f
-            b.box((x, y), t, nrm, -0.03, 0.03, -0.03, 0.03, z, z + h, color)
-        b.bar((pa[0], pa[1], z + h), (pb[0], pb[1], z + h), 0.12, color, 0.1)
+            b.box((x, y), t, nrm, -0.03, 0.03, -0.03, 0.03, z, z + h, color, skip=("top",))
+        b.bar((pa[0], pa[1], z + h), (pb[0], pb[1], z + h), 0.12, color, 0.1, ends=False)
 
     pf0, pf1 = P(s0, r1, 0), P(s1, r1, 0)
     if "front" in sides:
@@ -493,7 +499,8 @@ def brackets(b, e, st, h, depth=0.55, pitch=1.5, color=None, z_drop=0.95, margin
     pitch = (e.L - 2 * margin) / n
     for i in range(n + 1):
         s = margin + pitch * i
-        b.prism(o, e.n, e.t, [(0.0, h - 0.5), (depth, h - 0.5), (0.0, h - 0.5 - z_drop)], s - 0.08, s + 0.08, color or st.trim)
+        b.prism(o, e.n, e.t, [(0.0, h - 0.5), (depth, h - 0.5), (0.0, h - 0.5 - z_drop)], s - 0.08, s + 0.08, color or st.trim,
+                back=False)
 
 
 class BuildingBase(AssetType):
@@ -597,14 +604,16 @@ class BuildingBase(AssetType):
         return parts + b.parts()
 
     # hooks ------------------------------------------------------------------------
+    flat_roofed = False  # True: the wall top is never seen (flat_roof covers it), so it is not modeled
+
     def body(self, ctx, parts, b):
         """Plinth + walls."""
         st, poly, h = ctx.st, ctx.poly, ctx.h
-        for s in extrude_geom(poly.buffer(0.12, join_style=2), 0, 0.7):
+        for s in extrude_geom_nb(poly.buffer(0.12, join_style=2), 0, 0.7):  # no bottoms: on the ground / in the plinth
             parts.append(Part(s, st.plinth))
         wall = poly.buffer(-0.07, join_style=2).buffer(0.07, join_style=3)
         wall = wall if (not wall.is_empty and wall.geom_type == "Polygon") else poly
-        for s in extrude_geom(wall, 0.7, h):
+        for s in extrude_geom_nb(wall, 0.7, h, top=not self.flat_roofed):  # the flat roof covers the wall top
             parts.append(Part(s, st.wall))
 
     def facade(self, ctx, parts, b):
@@ -649,19 +658,17 @@ class BuildingBase(AssetType):
         outer = poly.buffer(overhang * 0.6, join_style=2, mitre_limit=2.5)
         inner = poly.buffer(-0.35, join_style=2)
         ring = outer.difference(inner) if not inner.is_empty else outer
-        for s in extrude_geom(ring, h, h + parapet):
+        for s in extrude_geom_nb(ring, h, h + parapet, top=False):  # the coping covers its top
             parts.append(Part(s, st.parapet))
-        cap = outer.buffer(0.05, join_style=2).difference(inner.buffer(0.08, join_style=2)) if not inner.is_empty else None
+        cap = outer.buffer(0.05, join_style=2).difference(inner) if not inner.is_empty else None
         if cap is not None and not cap.is_empty:  # stone/trim coping on the parapet
-            for s in extrude_geom(cap, h + parapet, h + parapet + 0.1):
+            for s in extrude_geom_nb(cap, h + parapet, h + parapet + 0.1):
                 parts.append(Part(s, shade(st.trim, 0.97)))
         if not inner.is_empty and poly.area > 150:  # coloured edge band just inside the parapet (breaks up big roofs)
             band = inner.difference(inner.buffer(-1.0, join_style=2))
-            for s in extrude_geom(band, h + 0.12, h + 0.16):
-                parts.append(Part(s, shade(st.parapet, 0.9)))
+            parts += flat_parts(band, h + 0.16, shade(st.parapet, 0.9))  # decal
         if not inner.is_empty:
-            for s in extrude_geom(inner, h, h + 0.12):
-                parts.append(Part(s, st.roof))
+            parts += flat_parts(inner, h + 0.12, st.roof)  # sides are the parapet's inner face
             if poly.area > 450:
                 self.roof_bands(ctx, parts, inner)
 
@@ -682,5 +689,4 @@ class BuildingBase(AssetType):
                 continue
             for part in getattr(g, "geoms", [g]):
                 if part.geom_type == "Polygon" and part.area > 2.0:
-                    for sh in extrude_geom(part, ctx.h + 0.12, ctx.h + 0.17):
-                        parts.append(Part(sh, shade(ctx.st.roof, 0.88)))
+                    parts += flat_parts(part, ctx.h + 0.17, shade(ctx.st.roof, 0.88))
