@@ -41,6 +41,8 @@ No 3D asset is committed. Everything under `build/` is generated.
   normals, per-vertex displayColor). Triangle-count helpers.
 - `usdio.py` — writing asset interface layers (variants + payloads), layer files,
   scene root; reading/writing `scad_city` metadata.
+- `assetgen.py` — param spec -> meshes -> asset layers (`asset`, `library`, `generate`).
+- `svgbuild.py` — OSM data -> SVG (the `svg` command).
 - `plan.py` — SVG -> culling -> param randomization -> param JSON files + build/scene.ninja.
 - `render.py` — locate and run `usdrecord` (see Rendering).
 - `sheet.py` — contact sheets.
@@ -58,6 +60,7 @@ class Param:
     choices: list | None = None
     range: tuple | None = None   # (min, max) used for randomization
     from_svg: bool = False       # True: SVG stage may set it from OSM data
+    placement: bool = False      # per-instance transform (angle, scale), not shape geometry
 
 class AssetType:
     name: str                    # "tree"
@@ -66,11 +69,17 @@ class AssetType:
     params: list[Param]
     variant_count: int = 3
 
+    geometry: str = "polygon"    # OSM geometry wanted: polygon | line | point
+
     def overpass(self) -> list[str]           # Overpass QL statements (no bbox, no out)
-    def match(self, el: dict) -> bool          # does this OSM element belong to me?
-    def to_svg(self, el, osm, proj) -> list[Shape]   # geometry + svg-known params
+    def match(self, tags: dict) -> bool        # does an OSM element with these tags belong to me?
+    def svg_params(self, tags: dict) -> dict   # params the SVG knows, from OSM tags
+    def to_svg(self, el, osm, proj) -> list[Shape]   # default: geometry + svg_params()
+    def generate(self, shapes_by_asset, seed) -> list[Shape]  # optional invented shapes
     def randomize(self, svg_params: dict, rng: random.Random) -> dict  # full params
-    def build(self, params: dict, variant: int, rng) -> list[Part]     # geometry
+    def build(self, params: dict, variant: int, rng) -> list[Part]     # footprint/instanced
+    def build_aggregate(self, shapes, params, variant, rng, extent, water) -> list[Part]
+    def sample(self, rng)                      # aggregate: fake shapes for contact sheets
 ```
 
 - `Shape`: `kind` ("polygon" | "polyline" | "point"), local-meter coords,
@@ -86,6 +95,9 @@ class AssetType:
   - **aggregate**: all shapes of the layer merged in one mesh asset (roads, landuse,
     water, railway). Variants optional (variant_count = 1).
 - First-match wins in registry order; an OSM element is handled by at most one type.
+- Plugins: external packages register more types in the `scad_city.assets` entry point group
+  (appended after the built-ins). See `docs/ADDING_AN_ASSET_TYPE.md` and
+  `examples/scad-city-mailbox/`.
 
 Built-in types (initial scope):
 `ground` (landuse/leisure/parking polygons + base plane), `water` (canal),
@@ -130,6 +142,10 @@ build/assets/<type>/<key>.vN.usdc       # geometry, defaultPrim "geo"
 build/scene/layers/<layer>.usda         # prims under /World/<layer>/..., references to assets
 build/scene/scene.usda                  # sublayers all layers, camera(s), lights
 ```
+
+Scene prims (`/World/<layer>/<name>`) reference the asset, set the `variant` selection chosen
+at plan time and (instanced types) are `instanceable`; they carry `customData["scad_city"]`
+with the OSM id and params. Footprint types are batched, several assets per ninja edge.
 
 Metadata (so stages can be regenerated from themselves):
 - Asset root prim `customData["scad_city"] = {type, key, params, seed, version}`,
