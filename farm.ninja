@@ -1,0 +1,3 @@
+# `uvx ninja -f farm.ninja` builds the farm land-use test area into build/farm/ (see scripts/make_land_areas.py).
+area = farm
+include area.ninja

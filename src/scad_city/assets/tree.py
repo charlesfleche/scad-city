@@ -13,7 +13,7 @@ from ..util import make_rng
 from .base import AssetType, Param, Part, Shape
 from .ground import PARKS, rings_to_polygon
 
-GREEN_CLASSES = PARKS | {"forest", "wood"}
+GREEN_CLASSES = PARKS  # woods (forest, wood, scrub) are filled by forest.py
 
 
 class Tree(AssetType):
@@ -126,6 +126,10 @@ class Tree(AssetType):
                 lines.append(LineString(r.rings[0]).buffer(float(r.params.get("width", 4)) / 2 + 1.5))
             except Exception:
                 pass
+        woods = [rings_to_polygon(g.rings).buffer(0) for g in shapes_by_asset.get("ground", [])
+                 if g.params.get("landuse") in ("forest", "wood")]
+        if woods:
+            lines.append(unary_union(woods))  # the forest clumps stand there: no extra park trees
         roads = unary_union(lines) if lines else None
         for g in shapes_by_asset.get("ground", []):
             if g.params.get("landuse") not in GREEN_CLASSES or g.params.get("landuse") == "pitch":

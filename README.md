@@ -158,6 +158,24 @@ uv run python scripts/make_landmark_areas.py            # oldport, village, mile
 uvx ninja -f village.ninja                              # any landmark area; the cross and gnome are in royal.ninja
 ```
 
+## Land use: forests, golf, farms, airport, port, shoreline
+
+Flat colored polygons do not make a place, so each land-use class has a generator that dresses it (reference: `docs/REFERENCE.md`,
+"Land use"). They run at import time on a global lattice, so a wood has no seams at tile edges, and they keep clear of roads, paths,
+buildings and water.
+
+| | |
+|---|---|
+| ![Mont-Royal as a wooded mountain: thousands of tree clumps in mixed deciduous and conifer patches, autumn accents, paths left open](docs/images/land-forest.png) | ![Golf course: striped fairways, greens with flags, sand bunkers, tee markers and parkland trees](docs/images/land-golf.png) |
+| `forest_clump`: `natural=wood` and `landuse=forest` become 11 clump variants (oak, spruce, birch, maple gold and red, shrubs); about 13,000 clumps on Mont-Royal. | `golf_prop` and the `fairway`, `golf_green`, `bunker` ground classes (Elm Ridge, Ile Bizard). |
+| ![Farmland: beds of crops, an orchard grid, blossoming trees and greenhouses](docs/images/land-farm.png) | ![Trudeau airport: planes at the gates, yellow taxiway center lines, glass terminals](docs/images/land-airport.png) |
+| `crop_row`, `orchard_tree`, `hay_bale`, `greenhouse`: beds follow the long axis of each field. | `air_strip` (runway marks and numbers, taxiways), `parked_plane` (6 variants), `air_building`, `air_prop`. |
+| ![The container terminal: gantry cranes along the quay, container stacks, a rail yard and tanks](docs/images/land-port.png) | ![A marina and piers on the shore: pontoons with moored boats, reeds, trees](docs/images/land-shore.png) |
+| `container_stack`, `gantry_crane`, `bulk_tank`, `rail_wagon` on `industrial=port` land. | `pontoon`, `moored_boat`, `pier`, `beach_prop`, `reed_clump`. |
+
+Test areas: `scripts/make_land_areas.py yul golf farm port shore` cuts them out of the island tiles; `uvx ninja -f <area>.ninja` builds one.
+`scripts/shot.py AREA NAME --eye=X,Y,Z --target=X,Y,Z` takes a close-up from island coordinates.
+
 ## How it works
 
 ```mermaid

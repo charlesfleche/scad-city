@@ -1,0 +1,40 @@
+#usda 1.0
+(
+    "Selection layer: opinions about osm.usda (active=false, city:<param> overrides, hand-added prims)."
+    customLayerData = {
+        dictionary scad_city = {
+            string keep_polygon = "45.53403,-73.52196 45.53403,-73.51169 45.54212,-73.51169 45.54212,-73.52196"
+        }
+    }
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [
+        @./keep-polygon.usdc@,
+        @./osm.usda@
+    ]
+    upAxis = "Z"
+)
+
+over "World"
+{
+    def Xform "boundary"
+    {
+        custom token city:asset = "boundary"
+        custom point3f[] city:outline = [(5099.806, 3250.232, 0), (5900.157, 3250.232, 0), (5900.157, 4149.8, 0), (5099.806, 4149.8, 0)]
+
+        def Mesh "guide"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(5098.306, 3248.732, 0.3), (5901.657, 4151.3, 0.3)]
+            int[] faceVertexCounts = [3, 3, 3, 3, 3, 3, 3, 3]
+            int[] faceVertexIndices = [0, 2, 1, 3, 1, 2, 4, 2, 0, 5, 1, 3, 4, 6, 2, 5, 7, 1, 7, 6, 4, 6, 7, 5]
+            point3f[] points = [(5098.306, 3248.732, 0.3), (5098.306, 4151.3, 0.3), (5101.306, 3251.732, 0.3), (5101.306, 4148.3, 0.3), (5901.657, 3248.732, 0.3), (5898.657, 4148.3, 0.3), (5898.657, 3251.732, 0.3), (5901.657, 4151.3, 0.3)]
+            color3f[] primvars:displayColor = [(1, 0.03994717, 0.025371278)] (
+                interpolation = "constant"
+            )
+            uniform token purpose = "guide"
+            uniform token subdivisionScheme = "none"
+        }
+    }
+}
+

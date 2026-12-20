@@ -106,6 +106,40 @@ Types found with `scad-city analyze`; every one has named variants (`scad-city a
 Not modelled: `highway=crossing` nodes (the road aggregate draws zebras from `footway=crossing` lines),
 `man_made=surveillance`, `railway=switch`, entrances, kerbs, routes, restrictions, boundaries.
 
+## Land use: forests, golf, farms, airport, port, shoreline
+
+Flat land-use polygons stay in the `ground` aggregate (colors by class, see `ground.py`); the land-use generators add the
+3D things that make them read as places. All are registered types in their own file; `scad-city sheet TYPE` shows them.
+
+| Type | File | Selector (OSM) | Variants |
+|---|---|---|---|
+| `forest_clump` | `assets/forest.py` | generated on ground classes `forest` (`natural=wood`, `landuse=forest`) and `scrub` | `oak_mix, dark_green, light_green, maple_gold, maple_red, spruce, pine_dark, mixed, birch_grove, shrubs, scrub_olive` |
+| `golf_prop` | `assets/golf.py` | `golf=pin` nodes; generated pins on greens, tee markers on `golf=tee`, parkland trees in the rough | `pin_red/yellow/white, tee_blue/white/red, parkland_oak/pine/maple` |
+| `crop_row` | `assets/farmland.py` | generated on `landuse=farmland`, `vineyard`, `greenhouse_horticulture` (crop from `crop=`/`produce=` or a hash) | `green_vegetables, wheat, corn, soy, potato, lavender, plowed, stubble, vine` |
+| `orchard_tree`, `hay_bale` | `assets/farmland.py` | generated on `landuse=orchard`; on stubble/hay fields | `apple_green, apple_blossom, pear, plum_purple`; `round_bale_gold, round_bale_wrapped_white/green, square_stack` |
+| `greenhouse` | `assets/farmland.py` | `building=greenhouse` (footprint) | `glass_gable, poly_tunnel, glass_gable_blue` |
+| `air_strip` | `assets/airport.py` | `aeroway=runway/taxiway/taxilane` lines (aggregate: asphalt, edge lines, threshold bars, aiming blocks, TDZ, runway numbers from `ref`, yellow taxiway center lines) | `default` |
+| `parked_plane` | `assets/airport.py` | generated at `aeroway=parking_position/gate` nodes (nose to the terminal) or on an apron lattice | `narrowbody_red/blue/green_tail, regional_jet, turboprop, widebody_white` |
+| `air_building`, `air_prop` | `assets/airport.py` | `aeroway=terminal`, `building=hangar`; windsock, helipad, stand marker, beacon | `terminal_glass, hangar_arched, hangar_gable, cargo_shed`; `windsock, helipad_h, stand_marker, beacon` |
+| `container_stack`, `gantry_crane` | `assets/port.py` | generated in `industrial=port`/`landuse=port`/`harbour=yes`; cranes along the water edge | `mixed, red_blue, orange_yellow, green_teal, grey_white, brown_red, tall_mixed`; `blue_crane, red_crane, grey_yellow_crane` |
+| `bulk_tank` | `assets/port.py` | `man_made=storage_tank` that also has a `building` tag | `white_floating_roof, silver_cone_roof, green_tank, grey_dome_tank` |
+| `rail_wagon` | `assets/port.py` | generated on yard/siding/spur railway lines | `boxcar_red, boxcar_brown, tank_car_black, hopper_grey, container_flat, covered_hopper_yellow` |
+| `beach_prop`, `reed_clump` | `assets/shoreline_props.py` | generated on `natural=beach`/`sand`; on `natural=wetland` | `umbrella_red/blue/yellow/striped, lifeguard_chair, towel_pair, beach_ball`; `green_reeds, cattails, golden_reeds` |
+| `pontoon`, `moored_boat`, `pier` | `assets/shoreline_props.py` | `leisure=marina` polygons on water; `man_made=pier` lines | `finger_pontoon, walkway_pontoon, main_pier_pontoon`; the `boat` meshes |
+
+Generators are **tile independent**: they scatter on a global jittered lattice (`assets/scatter.py`) and keep only the points
+inside the 1 km tile being imported (`scatter.current_clip()`, set by `fetchbuild`), so a forest that crosses a tile edge has no seam.
+Clumps keep out of roads, paths (2 m margin), buildings, water, railways and the clearing classes (grass, meadow, golf, farmland,
+sand...). Mont-Royal's woods are about 13,000 clumps at 100 to 130 triangles each.
+
+Ground classes added: `forest scrub wetland sand beach bunker golf_course fairway golf_green golf_tee golf_rough farmland orchard
+vineyard greenhouse_horticulture farmyard quarry landfill apron aerodrome port marina`. Fairways and greens get mowing stripes
+(`stripe_parts`).
+
+Test areas (`scripts/make_land_areas.py yul golf farm port shore` links the tiles from `build/osm/montreal/`, imports, selects and writes
+`<area>.ninja`): `yul` (Trudeau airport), `golf` (Elm Ridge, Ile Bizard), `farm` (Ile Bizard fields), `port` (Montreal container terminal), `shore` (marinas and piers, Pointe-aux-Trembles). `mountain` (re-imported) shows the forest.
+`scripts/shot.py AREA NAME --eye=X,Y,Z --target=X,Y,Z` renders a close-up from island coordinates into `build/AREA/shots/NAME.png`.
+
 ## Towers, large buildings, stadium, cemeteries
 
 Four building types take the elements the generic ones would flatten (they come before `building_civic` in the

@@ -63,7 +63,12 @@ def _one_tile(args) -> tuple[str, dict[str, int]]:
     tile = Path(src).stem
     data = json.loads(Path(src).read_text())
     data.setdefault("scad_city", {})["bbox"] = list(grid.tile_bbox_latlon(*grid.parse_tile_name(tile)))
-    shapes = collect_shapes(OsmData(data), grid.projection(), seed)
+    from .assets import scatter
+    scatter.set_clip(grid.tile_bounds(*grid.parse_tile_name(tile)))  # scatter generators only fill this tile
+    try:
+        shapes = collect_shapes(OsmData(data), grid.projection(), seed)
+    finally:
+        scatter.set_clip(None)
     owned = {a: [s for s in items if guide.owner_tile(s) == tile] for a, items in shapes.items()}
     owned = {a: v for a, v in owned.items() if v}
     return tile, guide.write_tile_layer(out, tile, owned) if owned else {}  # no layer for a tile that owns nothing
