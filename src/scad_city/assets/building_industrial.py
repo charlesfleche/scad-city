@@ -36,7 +36,7 @@ class IndustrialBuilding(BuildingBase):
         wall = shade(wall, rng.uniform(0.96, 1.04))
         stone = c(palette.TRIM_STONE)
         return Style(wall=wall, trim=stone, cornice=stone, frame=c("#e9dfc6") if variant != 1 else c("#7c8a96"),
-                     parapet=shade(wall, 0.9), plinth=shade(wall, 0.6), roof=c(palette.TAR),
+                     parapet=shade(wall, 0.9), plinth=shade(wall, 0.6), roof=c("#868892"),
                      glass=c(palette.GLASS[variant % 3]), glass_alt=c(palette.GLASS_WARM), door=c("#4a4a52"))
 
     def floor_count(self, h):
@@ -103,7 +103,26 @@ class IndustrialBuilding(BuildingBase):
         poly, h, rng = ctx.poly, ctx.h, ctx.rng
         if poly.area < 60:
             return
-        for _ in range(2 if poly.area < 400 else 4):
+        if poly.area > 300:  # grid of skylights: gives the big roofs some scale
+            from shapely.geometry import box as sbox
+            inner = poly.buffer(-3.0)
+            x0, y0, x1, y1 = poly.bounds
+            sky = hex_color("#a8d4ea")
+            count = 0
+            step_x, step_y = 9.0, 7.0
+            while (x1 - x0) / step_x * (y1 - y0) / step_y > 45:
+                step_x *= 1.3
+                step_y *= 1.3
+            x = x0 + step_x / 2
+            while x < x1:
+                y = y0 + step_y / 2
+                while y < y1:
+                    if not inner.is_empty and inner.contains(sbox(x - 1.6, y - 1.2, x + 1.6, y + 1.2)):
+                        b.box((x, y), (1, 0), (0, 1), -1.5, 1.5, -1.0, 1.0, h + 0.1, h + 0.6, sky)
+                        count += 1
+                    y += step_y
+                x += step_x
+        for _ in range(2 if poly.area < 400 else 3):
             p = poly.representative_point()
             sx, sy = rng.uniform(2, 4), rng.uniform(2, 4)
             b.box((p.x, p.y), (1, 0), (0, 1), -sx / 2, sx / 2, -sy / 2, sy / 2, h + 0.1, h + rng.uniform(1.2, 2.2),
