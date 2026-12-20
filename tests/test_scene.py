@@ -17,6 +17,12 @@ def _tris(stage, path="/"):
     return n
 
 
+def _samples(stage):
+    """The randomized samples of a sheet (instanced sheets may also show the library variants)."""
+    return [p for p in stage.GetPrimAtPath("/World/items").GetChildren()
+            if p.GetName().startswith("item")]
+
+
 def test_sheet_and_update_rereads_stored_params(cli, tmp_path):
     out = tmp_path / "tree.usda"
     cli("sheet", "tree", "-n", "4", "--seed", "2", "-p", "height=10", "-o", out)
@@ -24,7 +30,7 @@ def test_sheet_and_update_rereads_stored_params(cli, tmp_path):
     assert meta["kind"] == "sheet" and meta["type"] == "tree"
     assert int(meta["n"]) == 4 and int(meta["seed"]) == 2 and meta["overrides"] == {"height": "10"}
     stage = Usd.Stage.Open(str(out))
-    items = [p for p in stage.GetPrimAtPath("/World/items").GetChildren()]
+    items = _samples(stage)
     assert len(items) == 4
     assert items[0].GetCustomDataByKey("scad_city")["type"] == "tree"
     assert stage.GetPrimAtPath("/World/cameras/iso")
@@ -37,18 +43,14 @@ def test_sheet_and_update_rereads_stored_params(cli, tmp_path):
     assert int(after["n"]) == 4 and int(after["seed"]) == 2
     assert after["overrides"]["height"] == "10"
     stage = Usd.Stage.Open(str(out))
-    assert len(stage.GetPrimAtPath("/World/items").GetChildren()) == 4
+    assert len(_samples(stage)) == 4
 
 
 def test_sheet_regen(cli, tmp_path):
     out = tmp_path / "bench.usda"
     cli("sheet", "bench", "-n", "3", "-o", out)
-    out.unlink()
-    out.write_text("")  # corrupt: regen needs the metadata, so rebuild first
-    out.unlink()
-    cli("sheet", "bench", "-n", "3", "-o", out)
     cli("regen", out)
-    assert len(Usd.Stage.Open(str(out)).GetPrimAtPath("/World/items").GetChildren()) == 3
+    assert len(_samples(Usd.Stage.Open(str(out)))) == 3
 
 
 def _small_svg(path):
@@ -122,8 +124,6 @@ def test_variant_switch_changes_composed_geometry(planned, cli):
     assert other.GetVariantSelection() == before
 
 
-@pytest.mark.xfail(reason="BUG svgdoc.read_svg param key slice (see test_svg_params_round_trip): "
-                          "city:p-height in the SVG never reaches the planned spec", strict=True)
 def test_svg_height_reaches_plan(planned):
     root, _ = planned
     specs = list((root / "build/params/building_residential").glob("*.json"))

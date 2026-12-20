@@ -56,10 +56,6 @@ def test_svg_round_trip(tmp_path):
     assert len(svgdoc.read_svg(tmp_path / "again.svg").cull) == 1
 
 
-@pytest.mark.xfail(reason="BUG svgdoc.read_svg: `k[len(NS_CITY) + 3:]` should be +4, so params read back "
-                          "as '-height' instead of 'height' and plan silently ignores every city:p-* "
-                          "attribute (SVG-driven params such as building height never reach the build)",
-                   strict=True)
 def test_svg_params_round_trip(tmp_path):
     shape = Shape("polygon", [[(0, 0), (10, 0), (10, 20), (0, 20)]],
                   {"height": 12.5, "levels": "3"}, "way/1", "building_residential")
