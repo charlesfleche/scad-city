@@ -39,3 +39,17 @@ PASTEL = ["#f2a7a0", "#9fd0e8", "#f5d68a", "#b7e0a8", "#d9b3e6", "#f4b98a"]
 INDUSTRIAL = ["#a85d45", "#8f9aa6", "#b9a68c", "#7d8a97"]
 STONE = ["#c8c0ae", "#bdb5a2", "#d2cab8"]
 LEAVES = ["#4fb85a", "#68c453", "#3fa66b", "#86cf4e", "#e0a43c"]
+
+# --- building colors (appended) ---
+TRIM_LIGHT = "#f4ebd3"
+TRIM_STONE = "#d9cdb2"
+GLASS = ["#3f5f80", "#4a6c8c", "#35557a"]
+GLASS_WARM = "#e8c878"
+DOORS = ["#3f6b4f", "#7a2f2f", "#2f4f7a", "#5a3d2b", "#c08a2c"]
+AWNINGS = ["#d84a3a", "#2f9e8f", "#e8b030", "#3f78c8", "#e0703a"]
+BRICK_FACTORY = ["#a8452f", "#94402c", "#b5573a", "#8a4a38", "#a05a3c"]
+CONCRETE = ["#b8b2a4", "#a9b0b4", "#c4b9a0"]
+COPPER = "#5fae98"
+SLATE = "#5b6272"
+TAR = "#6a6c76"
+IRON = "#46464f"
