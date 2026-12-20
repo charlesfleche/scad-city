@@ -338,7 +338,7 @@ after `uv run scad-city plan scenes/NAME/scene.usda`, or copy `full.ninja` (it o
 
 ### The whole neighbourhood
 
-The polygon follows the south bank of the Lachine Canal, the CN railway and Autoroute 15. Expect about 3,500 residential
+The polygon follows the north wall of the Lachine Canal (the water is part of the diorama), the CN railway and Autoroute 15. Expect about 3,500 residential
 buildings, 9,000 trees and 4,500 road segments: a big build. Check the triangle budget afterwards with
 `uv run scad-city stats build/psc-full/scene/scene.usda`.
 
@@ -346,7 +346,7 @@ buildings, 9,000 trees and 4,500 road segments: a big build. Check the triangle 
 uv run scad-city download --area psc-full --bbox 45.4745,-73.5760,45.4925,-73.5440   # ~36 MB cache, about a minute
 uv run scad-city import --area psc-full      # -> scenes/psc-full/osm.usdc
 
-uv run scad-city select --area psc-full --keep-polygon "45.4774,-73.5755 45.4815,-73.5698 45.4864,-73.5632 45.4890,-73.5582 45.4901,-73.5567 45.4871,-73.5564 45.4844,-73.5567 45.4823,-73.5579 45.4806,-73.5602 45.4790,-73.5629 45.4772,-73.5660 45.4763,-73.5701 45.4759,-73.5755"
+uv run scad-city select --area psc-full --keep-polygon "45.47676,-73.57742 45.48416,-73.56845 45.48507,-73.56709 45.48535,-73.56637 45.48700,-73.56359 45.48729,-73.56394 45.48798,-73.56270 45.48822,-73.56168 45.49135,-73.55594 45.49105,-73.55532 45.49067,-73.55496 45.49031,-73.55480 45.48929,-73.55505 45.49056,-73.55675 45.48710,-73.55640 45.48440,-73.55670 45.48230,-73.55790 45.48060,-73.56020 45.47720,-73.56600 45.47630,-73.57010 45.47590,-73.57550 45.47621,-73.57550 45.47650,-73.57686 45.47597,-73.57742"
 
 uvx ninja -f full.ninja                      # -> build/psc-full/
 ```
