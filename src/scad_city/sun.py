@@ -232,7 +232,13 @@ def build_sun_layer(out: str | Path, lat: float, lon: float, date: dt.date, dura
                 stage.OverridePrim(p.GetPath()).GetReferences().AddReference(f"./{lit_layer.name}")
                 n_lit += 1
         if n_lit:
-            ls = Usd.Stage.CreateNew(str(lit_layer))
+            # the references above may already have opened an older sun_lit.usda: reuse and clear it
+            lay = Sdf.Layer.FindOrOpen(str(lit_layer))
+            if lay:
+                lay.Clear()
+            else:
+                lay = Sdf.Layer.CreateNew(str(lit_layer))
+            ls = Usd.Stage.Open(lay)
             root = UsdGeom.Xform.Define(ls, "/lit")
             ls.SetDefaultPrim(root.GetPrim())
             _lit_track(ls.OverridePrim("/lit/geo/lit_windows"), lit_states)
