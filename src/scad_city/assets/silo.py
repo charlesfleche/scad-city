@@ -95,7 +95,7 @@ class Silo(BuildingBase):
         b.box(c, (1, 0), (0, 1), -r * 0.4, r * 0.4, -r * 0.35, r * 0.35, h + 0.7, h + 3.2, shade(base, 0.82))
         b.box(c, (1, 0), (0, 1), -r * 0.44, r * 0.44, -r * 0.39, r * 0.39, h + 3.2, h + 3.5, shade(dark, 0.8))
         # climbing routes: columns of coloured holds on a sector of the wall facing one direction
-        face = rng.uniform(0, 2 * math.pi)
+        face = -math.pi / 2 + rng.uniform(-0.9, 0.9)  # mostly the south side (towards the street / viewer)
         nr = 5 if r > 3.2 else 4
         span = 1.5 if r > 3.2 else 1.3  # angular sector (rad)
         ztop = min(h - 5.0, 27.0)

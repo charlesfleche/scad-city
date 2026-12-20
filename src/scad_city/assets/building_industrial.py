@@ -357,13 +357,13 @@ class IndustrialBuilding(BuildingBase):
         ctop = ctx.h * 0.92
         brick = shade(st.wall, 1.02)
         cx, cy = p.x, p.y
-        b.column((cx, cy), 2.6, 2.4, 0.0, hp, st.trim, n=16)  # square-ish stone foot -> round
-        b.column((cx, cy), 1.95, 1.2, hp, ctop, brick, n=16)
+        b.column((cx, cy), 2.9, 2.7, 0.0, hp, st.trim, n=16)  # stone foot
+        b.column((cx, cy), 2.3, 1.5, hp, ctop, brick, n=16)
         for frac in (0.35, 0.65, 0.9):
             z = hp + (ctop - hp) * frac
-            r = 1.95 + (1.2 - 1.95) * frac
+            r = 2.3 + (1.5 - 2.3) * frac
             b.column((cx, cy), r + 0.18, r + 0.18, z, z + 0.35, shade(st.trim, 0.9), n=16)
-        b.column((cx, cy), 1.38, 1.38, ctop, ctop + 0.5, shade(st.trim, 0.8), n=16)  # truncated top cap
+        b.column((cx, cy), 1.7, 1.7, ctop, ctop + 0.5, shade(st.trim, 0.8), n=16)  # truncated top cap
         b.column((cx, cy), 0.8, 0.8, ctop + 0.5, ctop + 0.55, hex_color("#2b2b30"), n=12)
 
     def penthouses(self, ctx, parts, b):
