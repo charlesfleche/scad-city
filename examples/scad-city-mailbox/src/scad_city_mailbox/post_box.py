@@ -1,0 +1,47 @@
+"""Canada Post street mailbox: a chunky red box on a short base, with a slot and a roof."""
+
+from __future__ import annotations
+
+from scad_city.assets.base import AssetType, Param, Part
+from scad_city.mesh import box, cylinder
+from scad_city.palette import hex_color
+
+
+class PostBox(AssetType):
+    name = "post_box"
+    layer = "street_furniture"  # shares the layer with benches and lamps
+    kind = "instanced"  # one shared library, one referencing prim per OSM node
+    geometry = "point"
+    variant_count = 3
+    svg_color = "#c8102e"
+    svg_radius = 1.0
+    params = [
+        Param("height", float, 1.35, "Box height (m)", range=(1.2, 1.5)),
+        Param("width", float, 0.55, "Box width (m)", range=(0.45, 0.65)),
+        Param("angle", float, 0.0, "Rotation around Z (deg)", range=(0, 360), from_svg=True,
+              placement=True),
+        Param("scale", float, 1.0, "Uniform scale, placement only", range=(1.0, 1.0),
+              from_svg=True, placement=True),
+    ]
+
+    # Overpass QL statement (the bbox is added by `scad-city fetch`)
+    def overpass(self):
+        return ['node["amenity"="post_box"]']
+
+    def match(self, tags):
+        return tags.get("amenity") == "post_box"
+
+    # to_svg() is inherited: a point shape carrying svg_params(); we have none to read from OSM.
+
+    def build(self, params, variant, rng):
+        h, w = params["height"], params["width"]
+        red = hex_color(["#d0202e", "#c8102e", "#e0432f"][variant % 3])
+        dark = hex_color("#2c2c34")
+        parts = [Part(box(w, w * 0.8, 0.12, (0, 0, 0)), dark)]  # base
+        if variant == 2:  # rounded: a drum
+            parts.append(Part(cylinder(w * 0.55, h - 0.12, (0, 0, 0.12)), red))
+        else:  # square cabinet
+            parts.append(Part(box(w, w * 0.8, h - 0.12, (0, 0, 0.12)), red))
+        parts.append(Part(box(w * 0.7, 0.04, 0.07, (0, -w * 0.4 - 0.005, h - 0.35)), dark))  # slot
+        parts.append(Part(box(w * 1.1, w * 0.9, 0.08, (0, 0, h)), hex_color("#9d0d24")))  # lid
+        return parts
