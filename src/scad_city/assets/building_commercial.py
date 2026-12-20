@@ -9,6 +9,7 @@ from __future__ import annotations
 from .. import palette
 from ..palette import hex_color, shade
 from .base import Param, Part
+from .roof_props import membrane, roof_variety
 from .building import BuildingBase, Style, bay_centers, brackets, brick_patches, door, edge_point, window
 
 
@@ -59,7 +60,7 @@ class CommercialBuilding(BuildingBase):
         aw = [c(palette.AWNINGS[(base + variant + i) % 5]) for i in range(2)]
         return Style(wall=wall, trim=c(palette.TRIM_LIGHT), cornice=shade(wall, 0.72) if variant else c(palette.TRIM_LIGHT),
                      frame=c(palette.TRIM_LIGHT), parapet=shade(wall, 0.95),
-                     plinth=c("#7d7a80"), roof=c((palette.ROOFS_BIG if poly.area > 1200 else palette.ROOFS_BIG + palette.ROOFS_COOL[:2] + palette.ROOFS_WARM[:2])[(base + variant * 2) % (3 if poly.area > 1200 else 7)]), glass=c(palette.GLASS[variant % 3]) if not gym else c("#2c3e55"),
+                     plinth=c("#7d7a80"), roof=membrane(poly, c((palette.ROOFS_BIG if poly.area > 1200 else palette.ROOFS_BIG + palette.ROOFS_COOL[:2] + palette.ROOFS_WARM[:2])[(base + variant * 2) % (3 if poly.area > 1200 else 7)]), "com"), glass=c(palette.GLASS[variant % 3]) if not gym else c("#2c3e55"),
                      glass_alt=c(palette.GLASS_WARM), door=c(palette.DOORS[(base + variant) % 5]),
                      gym=gym, awning=aw, sign=shade(c(palette.IRON), 1.1) if variant != 1 else c("#6b4a35"))
 
@@ -179,10 +180,8 @@ class CommercialBuilding(BuildingBase):
             if ctx.side is not None:
                 brackets(b, ctx.side, ctx.st, ctx.h, color=ctx.st.cornice)
         self.roof_units(ctx, b, pitch=12.0, max_n=60)
-        if 60 < ctx.poly.area < 220 and ctx.variant != 1:
-            p = ctx.poly.representative_point()
-            b.box((p.x, p.y), (1, 0), (0, 1), -1.2, 1.2, -1.0, 1.0, ctx.h + 0.1, ctx.h + 1.5,
-                  hex_color("#8a8a90"))
+        if ctx.poly.area < 1500 and not ctx.st.gym:
+            roof_variety(b, ctx, "com")
 
 
 if __name__ == "__main__":

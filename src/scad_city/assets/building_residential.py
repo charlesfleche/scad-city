@@ -20,6 +20,7 @@ from .building import (V, BuildingBase, Style, bay_centers, brackets, brick_patc
                        iron_flight, iron_rail, iron_spiral, window)
 from .creatures import CATS, PEOPLE, build_cat, build_person
 from .life_util import heading
+from .roof_props import membrane, roof_variety
 
 # per-variant look: wall palette, trim, rails, stair kinds (list: one stair per entry, "L"/"R" side)
 VARIANTS = [
@@ -93,7 +94,7 @@ class ResidentialBuilding(BuildingBase):
         iron = (0.97, 0.97, 0.95) if cfg["iron"] == "WHITE" else c(getattr(palette, cfg["iron"]))
         roofs = palette.ROOFS_TAR
         return Style(wall=wall, trim=trim, cornice=cornice, frame=trim, parapet=shade(wall, 0.92),
-                     plinth=c("#8f8579"), roof=c(roofs[(base * 3 + variant * 4 + rng.randint(0, 2)) % len(roofs)]),
+                     plinth=c("#8f8579"), roof=membrane(poly, c(roofs[(base * 3 + variant * 4 + rng.randint(0, 2)) % len(roofs)]), "res"),
                      glass=c(palette.GLASS[variant % 3]), glass_alt=c(palette.GLASS_WARM),
                      door=c(palette.DOORS[rng.randint(0, 4)]), stair=iron, conc=c("#c4bcae"),
                      siding=siding, cfg=cfg)
@@ -378,29 +379,14 @@ class ResidentialBuilding(BuildingBase):
             add_life(b, build_cat(rng.choice(list(CATS))), q.x, q.y, h + 0.12, heading(dx, dy) + rng.uniform(-50, 50))
             self.life_log = getattr(self, "life_log", [])
             self.life_log.append(("cat", "roof"))
-            return
+            return Point(q.x, q.y).buffer(1.0)
 
     # ------------------------------------------------------------------ roof
     def roof(self, ctx, parts, b):
         self.flat_roof(ctx, parts)
-        self.roof_cat(ctx, b)
-        st, h, rng = ctx.st, ctx.h, ctx.rng
-        inner = ctx.poly.buffer(-1.8)
-        if inner.is_empty:
-            return
-        for i in range(2):
-            p = inner.representative_point() if i == 0 else inner.centroid
-            if not inner.contains(p):
-                continue
-            if i == 0:
-                b.box((p.x, p.y), (1, 0), (0, 1), -0.45, 0.45, -0.45, 0.45, h + 0.1, h + 2.0, hex_color("#a8503c"))
-                b.box((p.x, p.y), (1, 0), (0, 1), -0.6, 0.6, -0.6, 0.6, h + 2.0, h + 2.2, hex_color("#6a5a55"))
-            elif rng.random() < 0.6:
-                b.box((p.x + 1.2, p.y), (1, 0), (0, 1), -0.7, 0.7, -0.5, 0.5, h + 0.1, h + 0.7, hex_color("#cfc8bb"))
-        if ctx.poly.area > 40:
-            p = ctx.poly.representative_point()
-            b.box((p.x, p.y), (1, 0), (0, 1), -1.1, 1.1, -1.1, 1.1, ctx.h + 0.1, ctx.h + 1.4,
-                  shade(ctx.st.wall, 0.85))
+        cat = self.roof_cat(ctx, b)
+        st, h = ctx.st, ctx.h
+        roof_variety(b, ctx, "res", taken=[cat] if cat is not None else [])
         # raised central parapet (pediment) on the front
         e = ctx.front
         if e.L > 5 and ctx.variant % 2 == 0:

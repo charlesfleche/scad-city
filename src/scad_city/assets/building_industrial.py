@@ -19,6 +19,7 @@ from .. import palette
 from ..mesh import cone, cylinder, extrude_geom
 from ..palette import hex_color, shade
 from .base import Param, Part
+from .roof_props import membrane, roof_variety
 from .building import (BuildingBase, Ctx, Style, bay_centers, edge_point, list_edges, mrr_info,
                        pick_front, window)
 
@@ -84,7 +85,7 @@ class IndustrialBuilding(BuildingBase):
         frame = {"heritage_brick": c("#d9d4c0"), "sawtooth_works": c("#e9dfc6"), "modern_shed": c("#707a84")}[sty]
         return Style(wall=wall, trim=stone, cornice=stone, frame=frame,
                      parapet=shade(wall, 0.9), plinth=shade(wall, 0.6) if sty != "heritage_brick" else c("#9b9588"),
-                     roof=c(["#bdb6a6", "#c4bdac", "#b5b0a4"][(base + variant) % 3]) if sty == "heritage_brick" else c(palette.ROOFS_BIG[(base + variant * 3) % 6]),
+                     roof=c(["#bdb6a6", "#c4bdac", "#b5b0a4"][(base + variant) % 3]) if sty == "heritage_brick" else membrane(poly, c(palette.ROOFS_BIG[(base + variant * 3) % 6]), "ind"),
                      glass=c("#26364a") if sty == "heritage_brick" else c(palette.GLASS[variant % 3]),
                      glass_alt=c(palette.GLASS_WARM) if sty != "heritage_brick" else None, door=c("#4a4a52"),
                      sty=sty)
@@ -343,6 +344,8 @@ class IndustrialBuilding(BuildingBase):
             self.stack_or_tank(ctx, parts, b, tank=True)
         elif sty == "heritage_brick" and self.ph is None and poly.area > 500 and ctx.floors < 5:
             self.stack_or_tank(ctx, parts, b, tank=False)
+        if sty != "heritage_brick" and not saw and poly.area < 1500:
+            roof_variety(b, ctx, "ind")
 
     def ph_roof(self, ctx, parts, b):
         st, ph, hp = ctx.st, self.ph, self.ph_h
@@ -497,6 +500,7 @@ class IndustrialBuilding(BuildingBase):
                 while y < y1:
                     if not inner.is_empty and inner.contains(sbox(x - 1.6, y - 1.2, x + 1.6, y + 1.2)):
                         b.box((x, y), (1, 0), (0, 1), -1.5, 1.5, -1.0, 1.0, h + 0.1, h + 0.6, sky)
+                        ctx.taken.append(sbox(x - 1.5, y - 1.0, x + 1.5, y + 1.0))
                     y += step_y
                 x += step_x
         for _ in range(2 if poly.area < 400 else 3):
@@ -504,6 +508,7 @@ class IndustrialBuilding(BuildingBase):
             sx, sy = rng.uniform(2, 4), rng.uniform(2, 4)
             b.box((p.x, p.y), (1, 0), (0, 1), -sx / 2, sx / 2, -sy / 2, sy / 2, h + 0.1, h + rng.uniform(1.2, 2.2),
                   hex_color("#8a8a92"))
+            ctx.taken.append(sbox(p.x - sx / 2, p.y - sy / 2, p.x + sx / 2, p.y + sy / 2))
 
     def stack_or_tank(self, ctx, parts, b, tank):
         poly, h = ctx.poly, ctx.h
@@ -511,6 +516,7 @@ class IndustrialBuilding(BuildingBase):
         if inner.is_empty:
             return
         p = inner.representative_point()
+        ctx.taken.append(sbox(p.x - 2.0, p.y - 2.0, p.x + 2.0, p.y + 2.0))
         if tank:
             x, y = p.x, p.y
             for dx in (-0.9, 0.9):

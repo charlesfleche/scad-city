@@ -341,6 +341,7 @@ class Ctx:
         self.edges, self.front, self.floors, self.st = edges, front, floors, st
         self.hf = h / floors
         self.side = None  # secondary street edge of a corner lot (see street_side_edge)
+        self.taken = []  # shapely footprints of roof props already placed (see roof_props)
         self.win_budget = 260  # max windows per building (keeps huge factories bounded)
 
 
@@ -621,6 +622,7 @@ class BuildingBase(AssetType):
                 if inner.contains(sbox(x - sx / 2, y - sy / 2, x + sx / 2, y + sy / 2)):
                     hh = rng.uniform(0.9, 1.4)
                     b.box((x, y), (1, 0), (0, 1), -sx / 2, sx / 2, -sy / 2, sy / 2, h + 0.1, h + 0.1 + hh, body)
+                    ctx.taken.append(sbox(x - sx / 2, y - sy / 2, x + sx / 2, y + sy / 2))
                     b.box((x, y), (1, 0), (0, 1), -sx / 3, sx / 3, -sy / 3, sy / 3, h + 0.1 + hh, h + 0.2 + hh, fan)
                     n += 1
                 y += pitch
