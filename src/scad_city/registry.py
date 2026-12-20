@@ -128,6 +128,8 @@ def source_files(t: AssetType) -> list[str]:
     from pathlib import Path
 
     common = ["assets/base.py", "assets/building.py", "mesh.py", "usdio.py", "palette.py", "util.py", "sheet.py", "assetgen.py"]
+    if t.kind == "aggregate":  # the terrain code only matters to the aggregates
+        common += ["ground_ctx.py", "terrain.py"]
     here = Path(__file__).parent
     files = [str(here / c) for c in common]
     f = inspect.getsourcefile(type(t))
@@ -142,5 +144,5 @@ def core_files() -> list[str]:
     from pathlib import Path
 
     here, cwd = Path(__file__).parent, Path.cwd()
-    out = [here / n for n in ("cli.py", "usdio.py", "assetgen.py", "proxy.py", "tiles.py", "grid.py")]
+    out = [here / n for n in ("cli.py", "usdio.py", "assetgen.py", "proxy.py", "tiles.py", "grid.py", "ground_ctx.py", "terrain.py")]
     return [str(f.relative_to(cwd)) if f.is_relative_to(cwd) else str(f) for f in out]

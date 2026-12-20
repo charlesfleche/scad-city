@@ -72,6 +72,8 @@ class Part:
     shape: Any
     color: tuple[float, float, float]
     lit: bool = False  # emissive night-light geometry (written to the separate `lit_windows` mesh)
+    fixed: bool = False  # aggregates: already in final (terrain) coordinates, not draped by `ground_ctx.drape_parts`
+    wall: tuple | None = None  # aggregates: (bottom, top_min) quay wall, see `ground_ctx.drape_parts`
 
 
 class AssetType:
@@ -86,6 +88,8 @@ class AssetType:
     variant_names: list[str] = []  # human-readable variant names, one per variant (USD variant set)
     guide_color: str | None = None  # displayColor of the flat guide polygons (hex); default grey
     guide_radius: float = 2.0  # radius (m) of the disc drawn for point proxies
+    drape: bool = True  # aggregates: the built mesh follows the terrain (False: the type places its own z, e.g. wires)
+    drape_lift: float = 0.08  # m above the terrain surface when draped (the ground itself: 0)
     tile_clip: bool = True  # aggregates: shapes are clipped to each tile (False: kept whole in the tile that owns them, e.g. wires)
     on_water: bool = False  # True: instanced props that float (boats, ducks); `plan` drops them when not inside an active water polygon
     sample_scale: float = 1.0  # size of the sample footprints used by contact sheets

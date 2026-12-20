@@ -7,8 +7,8 @@ import random
 import sys
 from pathlib import Path
 
-from . import registry, usdio
-from .assets.base import AssetType
+from . import ground_ctx, registry, usdio
+from .assets.base import AssetType, Part
 from .mesh import Mesh, tessellate
 from .util import make_rng
 
@@ -22,12 +22,39 @@ def build_mesh(t: AssetType, spec: dict, variant: int) -> Mesh:
     rng = make_rng(spec["seed"], t.name, spec["key"], variant)
     vps = spec.get("variant_params")
     params = vps[variant] if vps else spec.get("params", {})
+    ground = None
+    ground_ctx.clear()
+    if spec.get("terrain"):  # aggregates of a scene on the terrain: tile-local geometry, world heights
+        from .terrain import Terrain
+        raw = Terrain.load(spec["raw_terrain"]) if spec.get("raw_terrain") else None
+        ground_ctx.set_terrain(Terrain.load(spec["terrain"]), *spec["tile_origin"], raw=raw)
+        ground = ground_ctx.height
     if t.kind == "aggregate":
         parts = t.build_aggregate(spec["shapes"], params, variant, rng, spec["extent"],
                                   spec.get("water", []))
+        if ground is not None and t.drape:
+            parts = ground_ctx.drape_parts(parts, t.tolerance, t.angular, lift=t.drape_lift)
     else:
         parts = t.build(params, variant, rng)
-    return tessellate(parts, t.tolerance, t.angular)
+        if spec.get("plinth", 0) > 0.05 and params.get("footprint"):  # building on a slope: foundation down to the lowest corner
+            parts += plinth_parts(params["footprint"], float(spec["plinth"]))
+    mesh = tessellate(parts, t.tolerance, t.angular, ground=ground)
+    ground_ctx.clear()
+    return mesh
+
+
+PLINTH_COLOR = (0.54, 0.52, 0.47)
+
+
+def plinth_parts(footprint, depth: float) -> list[Part]:
+    """Foundation walls (no top, no bottom) of a footprint from `-depth` up to the floor."""
+    from shapely.geometry import Polygon
+    from .trim import extrude_geom_nb
+
+    poly = Polygon(footprint[0], footprint[1:])
+    if not poly.is_valid:
+        poly = poly.buffer(0)
+    return [Part(s, PLINTH_COLOR) for s in extrude_geom_nb(poly, -depth, 0.0, top=False)]
 
 
 def build_asset(spec: dict, out: str | Path, command: list[str]):
