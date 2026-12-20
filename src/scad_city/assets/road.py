@@ -10,11 +10,18 @@ import math
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
-from ..mesh import extrude_geom
+import numpy as np
+import shapely
+from shapely import STRtree
+from shapely.geometry.polygon import orient
+
+from .. import ground_ctx
+from ..mesh import V3, Raw, extrude_geom
 from ..trim import extrude_geom_nb
 from ..palette import hex_color
 from .base import AssetType, Param, Part
 from .ground import rings_to_polygon
+from .water import WATER_LEVEL
 
 # carriageway widths (m)
 WIDTHS = {"motorway": 13, "trunk": 11, "primary": 11, "secondary": 8.5, "tertiary": 7.5,
@@ -55,6 +62,7 @@ class Road(AssetType):
         Param("width", float, 7.0, "Carriageway / path width in meters", range=(1.5, 14), from_osm=True),
         Param("footway", str, "", "OSM footway subtype (crossing is drawn as a zebra)", from_osm=True),
         Param("service", str, "", "OSM service subtype (parking_aisle becomes a parking surface)", from_osm=True),
+        Param("bridge", bool, False, "OSM bridge=yes (or layer > 0): a straight deck between the terrain heights at its ends", from_osm=True),
         Param("sidewalk", float, 2.4, "Sidewalk width on each side (m)", range=(2.4, 2.4)),
     ]
 
@@ -62,6 +70,8 @@ class Road(AssetType):
         return ['way["highway"~"^(' + "|".join([*WIDTHS, *PATHS]) + ')$"]["tunnel"!="yes"]["area"!="yes"]']
 
     def match(self, tags):
+        if tags.get("tunnel") not in (None, "", "no"):  # underground: not on the surface (matters on a hill)
+            return False
         hw = tags.get("highway")
         if hw in WIDTHS:
             return tags.get("service") not in DROP_SERVICE
@@ -79,6 +89,9 @@ class Road(AssetType):
             out["footway"] = tags["footway"]
         if tags.get("service") == "parking_aisle":
             out["service"] = "parking_aisle"
+        layer = tags.get("layer", "")
+        if tags.get("bridge") not in (None, "", "no") or (layer.lstrip("+").isdigit() and int(layer) > 0):
+            out["bridge"] = True
         return out
 
     def build_aggregate(self, shapes, params, variant, rng, extent, water):
@@ -86,6 +99,9 @@ class Road(AssetType):
         wat = unary_union([rings_to_polygon(w["rings"]) for w in water]).buffer(0.8) if water else None
         sw = float(params["sidewalk"])
         car, walk, paths, cycle, cross, aisles = [], [], [], [], [], []
+        terrain = ground_ctx.active()
+        bridges: list[tuple[LineString, float]] = []  # OSM bridges over land: (line, width)
+        all_lines: list[LineString] = []
         for sh in shapes:
             p = sh["params"]
             hw = p.get("highway", "residential")
@@ -93,11 +109,15 @@ class Road(AssetType):
             if line.length < 0.5:
                 continue
             w = float(p.get("width", 7))
+            all_lines.append(line)
             if hw in PATHS:
                 if p.get("footway") == "crossing":
                     cross.append(line)
                 else:
                     (cycle if hw == "cycleway" else paths).append(line.buffer(w / 2, cap_style=2, quad_segs=1))
+                continue
+            if terrain and p.get("bridge") and hw in WIDTHS:
+                bridges.append((line, w))
                 continue
             if p.get("service") == "parking_aisle":  # stalls on both sides: one merged parking surface
                 aisles.append(line.buffer(8.5, cap_style=2, join_style=1, quad_segs=2))
@@ -106,15 +126,23 @@ class Road(AssetType):
             if hw not in NO_SIDEWALK:
                 walk.append(line.buffer(w / 2 + sw, cap_style=2, join_style=1, quad_segs=2))
         parts: list[Part] = []
+        water_deck = None
+        if terrain and wat is not None:  # straight decks over the water, from bank to bank
+            water_deck = Deck.over_water(all_lines, [(rings_to_polygon(w["rings"]), float(w.get("level", 0.0))) for w in water], wat)
 
         def add(geom, z0, z1, color):
             if geom is None or geom.is_empty:
                 return
             geom = geom.intersection(ext).buffer(0).simplify(0.08)
+            if terrain:  # vertices every 6 m along the outline: long ribbons triangulate into short triangles
+                geom = shapely.segmentize(geom, 6.0)
             if wat is not None:  # bridge deck over water
                 deck = geom.intersection(wat)
                 geom = geom.difference(wat)
-                parts.extend(Part(s, hex_color(color)) for s in extrude_geom(deck, DECK_BOTTOM, z1))
+                if terrain:
+                    parts.extend(deck_parts(deck, water_deck, z1, color))
+                else:
+                    parts.extend(Part(s, hex_color(color)) for s in extrude_geom(deck, DECK_BOTTOM, z1))
             parts.extend(Part(s, hex_color(color)) for s in extrude_geom_nb(geom, z0, z1))
 
         # Height stack (see ground.py): aisles 0.07 < paths/cycleways 0.08 < asphalt 0.10 < stripes 0.12 < sidewalks 0.22.
@@ -146,6 +174,11 @@ class Road(AssetType):
         if cross:
             z = unary_union(_zebras(cross))
             add(z.intersection(road) if road is not None else z, ROAD_TOP, MARK_TOP, STRIPE)
+        for line, w in bridges:  # OSM bridges over land: a straight deck between the terrain heights at its ends
+            deck = Deck.between_ends(line)
+            body = line.buffer(w / 2, cap_style=2, join_style=1, quad_segs=2).intersection(ext)
+            side = line.buffer(w / 2 + sw, cap_style=2, join_style=1, quad_segs=2).intersection(ext).difference(body)
+            parts += deck_parts(body, deck, ROAD_TOP, ASPHALT) + deck_parts(side, deck, CURB, SIDEWALK)
         return parts
 
     def sample(self, rng):
@@ -155,6 +188,95 @@ class Road(AssetType):
                  mk([(8, 10), (14, 10)], "footway", footway="crossing"),
                  mk([(-6, -18), (6, -18)], "footway", footway="crossing")],
                 [(-40, -40), (40, -40), (40, 40), (-40, 40)], [])
+
+
+class Deck:
+    """A straight deck: the height of a point is interpolated along the nearest sub-line from the terrain height at
+    one end to the terrain height at the other (`items`: [(LineString, h0, h1)])."""
+
+    def __init__(self, items):
+        self.lines = np.array([i[0] for i in items], dtype=object)
+        self.h0 = np.array([i[1] for i in items], dtype=float)
+        self.h1 = np.array([i[2] for i in items], dtype=float)
+        self.tree = STRtree(list(self.lines)) if len(items) else None
+
+    @classmethod
+    def between_ends(cls, line: LineString) -> "Deck":
+        (x0, y0), (x1, y1) = line.coords[0], line.coords[-1]
+        return cls([(line, float(ground_ctx.raw_height(x0, y0)), float(ground_ctx.raw_height(x1, y1)))])
+
+    @classmethod
+    def over_water(cls, lines, bodies, wat) -> "Deck":
+        """Sub-lines of road lines that run over water (`wat` = water polygons buffered a little), each standing on
+        the banks at its two ends and at least above the quay of the body it crosses."""
+        items = []
+        for line in lines:
+            if not line.intersects(wat):
+                continue
+            cut = line.intersection(wat)
+            for sub in getattr(cut, "geoms", [cut]):
+                if sub.geom_type != "LineString" or sub.length < 0.5:
+                    continue
+                lv = max([lvl for poly, lvl in bodies if poly.intersects(sub)] or [0.0])
+                a, b = np.array(sub.coords[0]), np.array(sub.coords[-1])
+                u = (b - a) / max(np.linalg.norm(b - a), 1e-6)
+                ends = []
+                for p, d in ((a, -u), (b, u)):  # sample the bank a few meters beyond the water
+                    q = p + d * 3.0
+                    ends.append(max(float(ground_ctx.raw_height(q[0], q[1])), lv + WATER_LEVEL + 0.9))
+                items.append((sub, ends[0], ends[1]))
+        return cls(items)
+
+    def z(self, x, y):
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        if self.tree is None:
+            return np.zeros_like(x)
+        import shapely
+
+        pts = shapely.points(x, y)
+        idx = np.asarray(self.tree.nearest(pts))
+        t = shapely.line_locate_point(self.lines[idx], pts, normalized=True)
+        return self.h0[idx] + (self.h1[idx] - self.h0[idx]) * t
+
+
+def deck_parts(geom, deck: Deck, z_top: float, color, thick: float = 0.6 + ROAD_TOP) -> list[Part]:
+    """A deck slab (top and edge walls) of `geom` at `deck.z + z_top`, `thick` meters thick, in final coordinates."""
+    import shapely
+
+    if geom is None or geom.is_empty:
+        return []
+    r = Raw()
+    for g in getattr(geom, "geoms", [geom]):
+        if g.geom_type != "Polygon" or g.is_empty or g.area < 1e-3:
+            continue
+        g = orient(g, 1.0)
+        tp, tt = [], []
+        for t in shapely.constrained_delaunay_triangles(g).geoms:
+            c = list(t.exterior.coords)[:3]
+            ar = (c[1][0] - c[0][0]) * (c[2][1] - c[0][1]) - (c[2][0] - c[0][0]) * (c[1][1] - c[0][1])
+            if abs(ar) < 1e-6:
+                continue
+            if ar < 0:
+                c = c[::-1]
+            k = len(tp)
+            tp += [(x, y, 0.0) for x, y in c]
+            tt.append((k, k + 1, k + 2))
+        if tt:
+            p, t = ground_ctx.refine(np.array(tp), np.array(tt), 12.0)
+            p[:, 2] = deck.z(p[:, 0], p[:, 1]) + z_top + ground_ctx.LIFT
+            o = len(r.v)
+            r.v += [V3(*q) for q in p]
+            r.t += [tuple(int(i) + o for i in tri) for tri in t]
+        for ring in [g.exterior, *g.interiors]:
+            pts = np.asarray(ring.coords)
+            for a, b in zip(pts[:-1], pts[1:]):
+                n = max(1, int(math.ceil(math.dist(a, b) / 8.0)))
+                xs, ys = np.linspace(a[0], b[0], n + 1), np.linspace(a[1], b[1], n + 1)
+                zs = deck.z(xs, ys) + z_top + ground_ctx.LIFT
+                for i in range(n):
+                    r.poly([(xs[i], ys[i], zs[i] - thick), (xs[i + 1], ys[i + 1], zs[i + 1] - thick),
+                            (xs[i + 1], ys[i + 1], zs[i + 1]), (xs[i], ys[i], zs[i])])
+    return [Part(r, hex_color(color), fixed=True)] if r.t else []
 
 
 def _zebras(lines):

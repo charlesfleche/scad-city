@@ -86,31 +86,46 @@ def download(area, bbox, force):
     click.echo(f"{cache}: {c['node']} nodes, {c['way']} ways, {c['relation']} relations ({c['tagged']} tagged), {meta['query_mode']} query")
 
 
+@main.command()
+@click.option("--pbf", "pbf_file", default="build/osm/pbf/quebec-latest.osm.pbf", show_default=True, type=click.Path(exists=True))
+@click.option("--area", default="montreal", show_default=True, help="Writes build/osm/<area>/<tile>.json and build/osm/<area>.meta.json")
+def extract(pbf_file, area):
+    """Cut a Geofabrik PBF into one Overpass-format JSON file per 1 km island tile."""
+    from . import pbf
+
+    m = pbf.extract(pbf_file, Path("build/osm") / area, Path("build/osm") / f"{area}.meta.json",
+                    scan_cache=Path(pbf_file).with_suffix(".scan.pkl"))  # the 35 min PBF scan is kept for re-runs
+    click.echo(f"{m['tiles']} tiles, {m['bytes'] / 1e6:.0f} MB, {m['unique']} unique elements")
+
+
 @main.command("import")
-@click.option("--area", required=True, help="Area name: scenes/<area>/osm.usda, cache build/osm/<area>.json")
+@click.option("--area", required=True, help="Area name: scenes/<area>/osm.usda + osm/<tile>.usdc; cache build/osm/<area>.json or the tile folder build/osm/<area>/")
 @click.option("--bbox", default=None, help="south,west,north,east (only to download a missing cache)")
 @click.option("--format", "fmt", type=click.Choice(["auto", "usda", "usdc"]), default="auto", show_default=True,
-              help="osm layer format (auto: binary usdc above 20 MB)")
+              help="format of the per-tile OSM layers (auto = usdc)")
 @click.option("--seed", default=None, type=int, help="Seed of generated elements and randomization (kept if omitted)")
 def import_cmd(area, bbox, fmt, seed):
-    """Build scenes/<area>/osm.usda (flat guide shapes) from the OSM cache, downloading it if missing.
+    """Build scenes/<area>/osm.usda + osm/<tile>.usdc (flat guide shapes, one layer per 1 km tile) from the OSM cache.
 
-    Re-running only rewrites osm.usda; your selection layer scenes/<area>/scene.usda is untouched.
+    The cache is one Overpass JSON (build/osm/<area>.json, downloaded if missing) or a folder of per-tile Overpass JSON
+    files (build/osm/<area>/<tile>.json, see `extract`). Re-running only rewrites the OSM layers; your selection layer
+    scenes/<area>/scene.usda is untouched.
     """
     from . import osm
-    from .fetchbuild import build_osm_layer, existing_osm_layer, previous_meta
+    from .fetchbuild import build_osm_layer, previous_meta, tile_files
 
     folder = Path("scenes") / area
-    data = osm.load_cache(area)
-    if data is None:
+    tiles = tile_files(area)
+    data = None if tiles else osm.load_cache(area)
+    if data is None and not tiles:
         box = _bbox(bbox) if bbox else (osm.cached_meta(area).get("bbox") or previous_meta(folder).get("bbox"))
         if not box:
-            raise click.UsageError(f"no cache build/osm/{area}.json: give --bbox S,W,N,E (or run `download`)")
+            raise click.UsageError(f"no cache build/osm/{area}.json or build/osm/{area}/: give --bbox S,W,N,E (or run `download`)")
         data, _ = osm.download(area, box, _statements())
         click.echo(f"downloaded {len(data['elements'])} OSM elements")
-    elif bbox and data.get("scad_city", {}).get("bbox") != _bbox(bbox):
+    elif data is not None and bbox and data.get("scad_city", {}).get("bbox") != _bbox(bbox):
         click.echo("note: --bbox ignored, the cache has its own bbox (run `download --force` to change it)")
-    out, counts = build_osm_layer(data, folder, area, seed, sys.argv[1:], fmt)
+    out, counts = build_osm_layer(data, folder, area, seed, sys.argv[1:], fmt, tile_jsons=tiles)
     click.echo(f"{out}: " + ", ".join(f"{n}={c}" for n, c in counts.items() if c))
 
 
@@ -139,7 +154,9 @@ def analyze(area, json_out, top):
     from . import analyze as an
     from . import osm
 
-    data = osm.load_cache(area)
+    from . import pbf
+
+    data = osm.load_cache(area) or pbf.load_tiles(area)  # a tile folder (extract) when there is no single file
     if data is None:
         raise click.ClickException(f"no cache build/osm/{area}.json: run `scad-city download --area {area} --bbox ...`")
     r = an.analyze(data)
@@ -223,19 +240,19 @@ def generate(type_name, param, seed, output):
 @main.command()
 @click.argument("manifest", type=click.Path(exists=True))
 @click.option("-o", "--output", required=True)
-def layer(manifest, output):
-    """Write a scene layer from its manifest JSON."""
+def tile(manifest, output):
+    """Write the scene layer of one tile (render prims + proxy) from its manifest JSON."""
     from . import usdio
     from .assetgen import argv
 
     m = json.loads(Path(manifest).read_text())
-    usdio.write_layer(output, m["layer"], m["items"],
-                      {"command": argv(), "layer": m["layer"], "seed": m["seed"], "count": len(m["items"])})
+    usdio.write_tile_layer(output, m["tile"], m["items"], m.get("proxy"),
+                           {"command": argv(), "tile": m["tile"], "seed": m["seed"], "count": len(m["items"])})
 
 
 @main.command()
 @click.argument("scene_json", type=click.Path(exists=True))
-@click.argument("layers", nargs=-1, type=click.Path())
+@click.argument("layers", nargs=-1, type=click.Path())  # the tile layers
 @click.option("-o", "--output", required=True)
 def scene(scene_json, layers, output):
     """Assemble the scene root (sublayers, cameras, lights)."""
@@ -243,8 +260,15 @@ def scene(scene_json, layers, output):
     from .assetgen import argv
 
     m = json.loads(Path(scene_json).read_text())
+    ground = None
+    if m.get("terrain"):
+        from .terrain import Terrain
+
+        terr = Terrain.load(m["terrain"])
+        ground = lambda x, y: float(terr.height(x, y))
     usdio.write_scene(output, list(layers), m["selection"], m["center"], m["radius"] * 0.5,
                       {"command": argv(), "area": m["area"], "seed": m["seed"]}, focus=m.get("focus"), rect=m.get("rect"), cams=m.get("cameras"),
+                      ground=ground,
                       street=_street_focus(m["selection"]) or (m["center"][0], m["center"][1], 0.0))
 
 
@@ -255,32 +279,32 @@ def _street_focus(selection):
 
     from pxr import Usd, UsdGeom
 
+    from . import guide
+
     stage = Usd.Stage.Open(str(selection))
-    root = stage.GetPrimAtPath("/World/utilities")
+    cache = UsdGeom.XformCache()
     pts = []
-    for p in (root.GetChildren() if root else []):
+    for p, _ in guide.layer_prims(stage, "utilities"):
         a = p.GetAttribute("city:asset")
         if a and a.Get() == "utility_pole":
-            t = UsdGeom.Xformable(p).ComputeLocalToWorldTransform(Usd.TimeCode.Default()).ExtractTranslation()
+            t = cache.GetLocalToWorldTransform(p).ExtractTranslation()
             pts.append((float(t[0]), float(t[1])))
     if not pts:
         return None
     houses = []  # a residential street: plenty of plexes around (outline centroids)
-    res = stage.GetPrimAtPath("/World/residential")
-    for h in (res.GetChildren() if res else []):
+    for h, (ox, oy) in guide.layer_prims(stage, "residential"):
         o = h.GetAttribute("city:outline")
         if o and o.Get():
-            houses.append((sum(q[0] for q in o.Get()) / len(o.Get()), sum(q[1] for q in o.Get()) / len(o.Get())))
+            houses.append((ox + sum(q[0] for q in o.Get()) / len(o.Get()), oy + sum(q[1] for q in o.Get()) / len(o.Get())))
     big = []  # factories and the like: keep the camera clear of their walls
     for layer in ("industrial", "commercial", "civic"):
-        grp = stage.GetPrimAtPath(f"/World/{layer}")
-        for h in (grp.GetChildren() if grp else []):
+        for h, (ox, oy) in guide.layer_prims(stage, layer):
             o = h.GetAttribute("city:outline")
             if o and o.Get() and len(o.Get()) > 2:
                 xs, ys = [q[0] for q in o.Get()], [q[1] for q in o.Get()]
                 area = abs(sum(xs[i] * ys[(i + 1) % len(xs)] - xs[(i + 1) % len(xs)] * ys[i] for i in range(len(xs)))) / 2
                 if area > 1200:
-                    big.append((sum(xs) / len(xs), sum(ys) / len(ys), math.sqrt(area)))
+                    big.append((ox + sum(xs) / len(xs), oy + sum(ys) / len(ys), math.sqrt(area)))
     homey = [q for q in pts if sum(math.dist(q, h) < 40 for h in houses) >= 10
              and all(math.dist(q, (b[0], b[1])) > b[2] * 0.7 + 70 for b in big)] or pts
     best = max(homey, key=lambda q: sum(math.dist(q, o) < 45 for o in pts))
@@ -344,11 +368,12 @@ def sheet(type_name, n, seed, param, output, png, update):
 @click.option("--camera", default="/World/cameras/iso", show_default=True)
 @click.option("-w", "--width", default=1280, show_default=True)
 @click.option("--guides", is_flag=True, help="Show guide prims (the flat OSM shapes of a selection layer)")
-def render(stage, output, camera, width, guides):
+@click.option("--proxy", is_flag=True, help="Show the tile proxies (purpose proxy) instead of the scene geometry")
+def render(stage, output, camera, width, guides, proxy):
     """Render a stage to PNG with usdrecord (Storm)."""
     from .render import render as do_render
 
-    if do_render(stage, output, camera, width, guides):
+    if do_render(stage, output, camera, width, guides, proxy):
         click.echo(output)
 
 
@@ -370,13 +395,17 @@ def regen(file):
 @main.command()
 @click.argument("stage", type=click.Path(exists=True))
 def stats(stage):
-    """Triangle count per scene layer."""
+    """Triangle count per scene layer (summed over tiles), and of the tile proxies."""
     from . import usdio
 
-    counts = usdio.triangle_counts(stage)
+    from pxr import Usd
+
+    st = Usd.Stage.Open(str(stage))
+    counts = usdio.triangle_counts(stage, st)
     for k, v in counts.items():
         click.echo(f"{k:20} {v:9,d}")
     click.echo(f"{'TOTAL':20} {sum(counts.values()):9,d}")
+    click.echo(f"{'(tile proxies)':20} {usdio.proxy_triangles(st):9,d}")
 
 
 @main.command()
@@ -453,6 +482,22 @@ def sun_preview(stage, area, output, camera, count, width, fps):
         output = f"build/{area}/renders/sun.gif"
     if sunmod.sun_gif(stage, output, camera, count, width, fps):
         click.echo(f"{output}: {Path(output).stat().st_size / 1e6:.2f} MB")
+
+
+@main.command()
+@click.option("--bbox", default=None, help="south,west,north,east (default: the whole island)")
+@click.option("--step", default=10.0, show_default=True, help="Grid step, meters")
+@click.option("--force", is_flag=True, help="Download again even if build/dem/island.npy exists")
+def dem(bbox, step, force):
+    """Download the NRCan MRDEM-30 bare-earth DTM window of the island into build/dem/ (once)."""
+    from . import grid, terrain
+
+    if terrain.DEFAULT_PATH.exists() and not force:
+        click.echo(f"{terrain.DEFAULT_PATH}: cached (use --force to download again)")
+        return
+    out = terrain.download(_bbox(bbox) if bbox else grid.ISLAND_BBOX, step)
+    t = terrain.Terrain.load(out)
+    click.echo(f"{out}: {t.nx}x{t.ny} cells of {t.step:g} m, heights {t.data.min():.0f}..{t.data.max():.0f} m")
 
 
 if __name__ == "__main__":

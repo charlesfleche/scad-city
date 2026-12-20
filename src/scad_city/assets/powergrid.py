@@ -13,6 +13,7 @@ import math
 
 from shapely.geometry import LineString, Point
 
+from .. import ground_ctx
 from ..mesh import Model, Raw
 from ..palette import hex_color
 from ..util import make_rng
@@ -141,6 +142,8 @@ class HvLine(AssetType):
     name = "hv_line"
     layer = "hv_lines"
     kind = "aggregate"
+    drape = False
+    tile_clip = False  # a span joins two poles: never cut at a tile edge
     geometry = "line"
     variant_names = ["default"]
     variant_count = 1
@@ -189,7 +192,9 @@ class HvLine(AssetType):
             la, lb = math.radians(float(sp.get("angle_a", 0))), math.radians(float(sp.get("angle_b", 0)))
             A, B = attach_points(sp.get("va", "")), attach_points(sp.get("vb", ""))
             n = max(4, round(L / 8))
+            ga, gb = float(ground_ctx.height(ax, ay)), float(ground_ctx.height(bx, by))
             for k, ((lat_a, za), (lat_b, zb)) in enumerate(zip(A, B)):
+                za, zb = za + ga, zb + gb
                 sag = (0.016 + 0.0006 * k) * L
                 pa = (ax + math.cos(la) * lat_a, ay + math.sin(la) * lat_a, za)
                 pb = (bx + math.cos(lb) * lat_b, by + math.sin(lb) * lat_b, zb)

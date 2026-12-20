@@ -15,7 +15,7 @@ from scad_city.palette import hex_color
 
 class NewsBox(AssetType):
     name = "news_box"            # unique; used in USD (city:asset), file names, CLI
-    layer = "street_furniture"   # scene layer (/World/<layer>); types may share a layer
+    layer = "street_furniture"   # scene layer (/World/tiles/<tile>/<layer>); types may share a layer
     kind = "instanced"           # "footprint" | "instanced" | "aggregate"
     geometry = "point"           # OSM geometry wanted: "point" | "line" | "polygon"
     variant_count = 3            # variants exposed in the USD `variant` variant set
@@ -59,7 +59,8 @@ class NewsBox(AssetType):
 
 ## How OSM and the selection layer carry params
 
-`scad-city import` writes `scenes/<area>/osm.usda`. A point element looks like:
+`scad-city import` writes `scenes/<area>/osm.usda` and one `osm/<tile>.usdc` per 1 km tile; an element sits under
+`/World/tiles/<tile>/<layer>/` (the tile that holds it), in tile-local meters. A point element looks like:
 
 ```usda
 def Xform "node_123" (customData = {dictionary scad_city = {dictionary tags = {string vending = "newspapers"}}})
@@ -67,7 +68,7 @@ def Xform "node_123" (customData = {dictionary scad_city = {dictionary tags = {s
     custom token city:asset = "news_box"
     custom string city:osmId = "node/123"
     custom double city:angle = 90
-    double3 xformOp:translate = (12.5, 40, 0)
+    double3 xformOp:translate = (12.5, 40, 0)      # tile-local
     def Mesh "guide" { uniform token purpose = "guide" ... }     # flat disc
 }
 ```
@@ -82,11 +83,14 @@ deactivate elements with `active = false`, or draw new prims by hand. Keep the d
 
 ## Where generated geometry goes
 
-`plan` reads the active prims and writes, per scene layer, `build/<area>/scene/layers/<layer>.usda`
+`plan` reads the active prims and writes, per tile, `build/<area>/scene/tiles/<tile>.usda`
 authoring on the **same prim paths**: `<osm prim>/render` references the asset (instanced types:
 `instanceable`, `angle`/`scale` params as rotate/scale ops, variant selected by name; footprint types:
-translate to the footprint centroid). Aggregate types put one `/World/<layer>/render` under their layer
-(one aggregate type per layer). The guide stays purpose `guide` (hidden); `render` is purpose default.
+translate to the footprint centroid, tile-local). Aggregate types put one `/World/tiles/<tile>/<layer>/render` under their
+layer in every tile they touch (one aggregate type per layer); `plan` clips their shapes to the tile, and the builder must clip
+its geometry to `extent` (the tile) so the seams close. Set `tile_clip = False` on a type whose shapes must not be cut (spans
+between poles). The guide stays purpose `guide` (hidden); `render` is purpose `render` (inherited from the layer prim; the
+tile `proxy` is purpose `proxy`).
 
 ## Iterating with contact sheets
 

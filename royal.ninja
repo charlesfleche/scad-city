@@ -1,0 +1,3 @@
+# `uvx ninja -f royal.ninja` builds the Mont-Royal -> downtown slope (2 x 2 km, tiles t_em01..t_ep00 x t_em01..t_ep00) into build/royal/.
+area = royal
+include area.ninja

@@ -1,20 +1,27 @@
-"""Selection layer -> randomization -> param JSON files + build/<area>/scene.ninja (`scad-city plan`)."""
+"""Selection layer -> randomization -> param JSON files + build/<area>/scene.ninja (`scad-city plan`).
+
+Everything is planned per tile (grid.py): a footprint or point belongs to the tile of its prim, aggregates (ground,
+water, roads...) are clipped to each tile, and every tile gets its own assets, its own scene layer
+(`build/<area>/scene/tiles/<tile>.usda`) and a ninja target `tile_<tile>`."""
 
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 import shapely
+from shapely import STRtree
 from shapely.affinity import translate
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import nearest_points, unary_union
 
-from . import guide, registry
+from . import grid, ground_ctx, guide, proxy, registry, terrain as terrain_mod
 from .assets.base import Shape
+from .assets.ground import CANAL_BED, GREEN, LANDUSE_COLORS
 from .geo import Projection
 from .util import make_rng, short_hash, slug, write_if_changed, write_json_if_changed
 
@@ -159,6 +166,58 @@ def _variant_index(forced, names: list[str], default: int) -> int:
     return default
 
 
+MARGIN = 40.0  # m: aggregate shapes are cut this far outside the tile (the builders clip at the exact edge)
+FALLBACK_HEIGHT = 7.0
+TERRACE = 14.0  # m: flat ground around a water body, at the level of its shore (terrain.npy)
+
+
+def area_tiles(cull) -> dict[str, list[Polygon]]:
+    """Tiles of the shared grid that overlap the area, with the pieces of the area inside each (island meters)."""
+    x0, y0, x1, y1 = cull.bounds
+    (i0, j0), (i1, j1) = grid.tile_of(x0, y0), grid.tile_of(x1, y1)
+    out = {}
+    for j in range(j0, j1 + 1):
+        for i in range(i0, i1 + 1):
+            part = cull.intersection(box(*grid.tile_bounds(i, j)))
+            pieces = [g for g in getattr(part, "geoms", [part]) if g.geom_type == "Polygon" and g.area > 1.0]
+            if pieces:
+                out[grid.tile_name(i, j)] = pieces
+    return out
+
+
+def _local(g, ox: float, oy: float):
+    return translate(g, -ox, -oy)
+
+
+def _to_local(s: Shape, ox: float, oy: float) -> Shape:
+    return guide.localized(s, ox, oy)
+
+
+def _polys(geom):
+    for g in getattr(geom, "geoms", [geom]):
+        if g.geom_type == "Polygon" and not g.is_empty:
+            yield g
+
+
+class Index:
+    """An STRtree over shapes (valid shapely geometry), to find the ones near a tile."""
+
+    def __init__(self, shapes: list[Shape]):
+        self.shapes = shapes
+        geoms = []
+        for s in shapes:
+            if s.kind == "point":
+                geoms.append(Point(*s.rings[0][0]))
+                continue
+            g = Polygon(s.rings[0], s.rings[1:]) if s.kind == "polygon" else LineString(s.rings[0])
+            geoms.append(g if g.is_valid else g.buffer(0))
+        self.geoms = geoms
+        self.tree = STRtree(geoms) if geoms else None
+
+    def near(self, region) -> list[int]:
+        return sorted(self.tree.query(region, predicate="intersects")) if self.tree is not None else []
+
+
 def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None = None) -> dict:
     """Write param specs and the inner ninja file. Returns stats (counts per type).
 
@@ -198,9 +257,12 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     rc = mrr_poly.centroid
     if rect[0] > 1.6 * rect[1]:
         center = [rc.x, rc.y]
+    tile_pieces = area_tiles(cull)
+    tb = {t: {"items": [], "outs": [], "buildings": []} for t in tile_pieces}
 
-    # selection (deactivation) already happened in the USD layer; aggregates are clipped here
-    culled = {n: (clip_aggregate(by_type.get(n, []), cull) if t.kind == "aggregate" else by_type.get(n, []))
+    # selection (deactivation) already happened in the USD layer; aggregates are clipped per tile below,
+    # and to the boundary here (what drop_in_water and the cameras look at)
+    culled = {n: (clip_aggregate(by_type.get(n, []), cull) if t.kind == "aggregate" and t.tile_clip else by_type.get(n, []))
               for n, t in types.items()}
     # service roads inside parking lots are part of the parking surface: drop them
     parkings = unary_union([Polygon(g.rings[0], g.rings[1:]).buffer(0) for g in culled.get("ground", [])
@@ -210,17 +272,75 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                           if not (r.params.get("highway") == "service" and r.kind == "polyline"
                                   and LineString(r.rings[0]).intersection(parkings).length
                                   > 0.6 * LineString(r.rings[0]).length)]
-    water = [{"rings": _rings(s.rings)} for s in culled.get("water", [])]
     n_wet = drop_in_water(culled, types)
     if n_wet:
         print(f"skipped {n_wet} point props standing in water")
+    water_index = Index([g for g in culled.get("water", []) if g.kind == "polygon"])
+
+    # terrain (build/dem/island.npy, `scad-city dem`): flat water bodies carved into it, saved next to scene.ninja
+    raw_dem = None
+    if terrain_mod.DEFAULT_PATH.exists():
+        raw_dem = terrain_mod.Terrain.load().crop(*cull.bounds, margin=600.0)  # this area only: small files, fast loads
+    else:
+        print(f"warning: {terrain_mod.DEFAULT_PATH} not found (run `scad-city dem`): the scene is built flat")
+    terr, tfile, raw_file, levels = None, None, None, {}
+    if raw_dem is not None:
+        near_area = cull.buffer(300)
+        bodies, terraces = [], []
+        for s in by_type.get("water", []):
+            if s.kind != "polygon":
+                continue
+            poly = Polygon(s.rings[0], s.rings[1:])
+            poly = poly if poly.is_valid else poly.buffer(0)
+            if poly.is_empty or not poly.intersects(near_area):
+                continue
+            lv = max(raw_dem.shore_level(g) for g in _polys(poly))
+            levels[s.id] = _r(lv)
+            # the basin, and a terrace around it at the level of the shore (the quay is then a uniform 1.3 m wall
+            # instead of a cliff on the uphill side of a lake)
+            terraces += [(g.buffer(TERRACE), lv) for g in _polys(poly)]
+            bodies += [(g, lv + CANAL_BED) for g in _polys(poly)]
+        terr = raw_dem.flatten_bodies(terraces + bodies)  # in this order: the basins are cut into the terraces
+        tfile = build / "terrain.npy"
+        terr.save(tfile)
+        raw_file = build / "terrain_raw.npy"  # before the water was flattened: bridge ends stand on the banks
+        raw_dem.save(raw_file)
+
+    def level_of(s: Shape) -> float:
+        return levels.get(re.sub(r"(#c\d+)+$", "", s.id), 0.0)
+
+    def water_level_at(x: float, y: float) -> float | None:
+        """Level of the water body containing the point (None on land)."""
+        pt = Point(x, y)
+        for i in water_index.near(pt):
+            if water_index.geoms[i].contains(pt):
+                return level_of(water_index.shapes[i])
+        return None
+
+    def ground_z(x: float, y: float, on_water: bool = False) -> float:
+        """Height of an instanced prop's anchor: the terrain, the water level for boats, above the bank on a bridge."""
+        if terr is None:
+            return 0.0
+        lv = water_level_at(x, y)
+        if lv is not None:
+            return lv if on_water else lv + 0.2
+        return float(terr.height(x, y)) + ground_ctx.LIFT  # the draped roads and paths sit LIFT above the terrain
 
     streets = street_union(by_type.get("road", []))  # active roads, also just outside the boundary
     edges: list[str] = []
     blds: list[dict] = []  # building footprints + heights for the automatic cameras
-    layer_items: dict[str, list[dict]] = {l: [] for l in registry.layers()}
     phonies: dict[str, list[str]] = {}
+    lib_outs: dict[str, str] = {}  # instanced type -> its shared library (usda), a dependency of tiles that use it
+    tile_libs: dict[str, set[str]] = {t: set() for t in tile_pieces}
     counts = {}
+
+    def tile_of_shape(s: Shape) -> str | None:
+        t = grid.tile_in_path(s.prim)
+        if t not in tile_pieces:
+            print(f"warning: {s.prim} is not under a tile of the area, ignored")
+            return None
+        return t
+
     for name, t in types.items():
         shapes = culled[name]
         counts[name] = len(shapes)
@@ -229,27 +349,59 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
         outs: list[str] = []
         vnames = t.get_variant_names()
 
-        def add_edge(rule, spec_path, key, nvar):
-            usda = tdir / f"{key}.usda"
-            usdcs = [tdir / f"{key}.v{i}.usdc" for i in range(nvar)]
+        def add_edge(rule, spec_path, key, nvar, tile=None, extra=""):
+            d = tdir / tile if tile else tdir
+            usda = d / f"{key}.usda"
+            usdcs = [d / f"{key}.v{i}.usdc" for i in range(nvar)]
             outs.extend(str(p) for p in [usda, *usdcs])
-            edges.append(f"build {usda} {' '.join(map(str, usdcs))}: {rule} {spec_path} | {deps}\n"
+            if tile:
+                tb[tile]["outs"].extend(str(p) for p in [usda, *usdcs])
+            edges.append(f"build {usda} {' '.join(map(str, usdcs))}: {rule} {spec_path} | {deps}{extra}\n"
                          f"  usda = {usda}\n")
 
         if t.kind == "aggregate":
             if not shapes:
                 continue
-            rng = make_rng(seed, name, "aggregate")
-            spec = {"type": name, "key": name, "kind": t.kind, "seed": seed, "variants": t.variant_count,
-                    "params": t.randomize({}, rng), "extent": _rings(extent),
-                    "water": water if name != "water" else [],
-                    "shapes": [{"kind": s.kind, "rings": _rings(s.rings), "params": s.params, "id": s.id}
-                               for s in shapes]}
-            sp = build / "params" / name / f"{name}.json"
-            write_json_if_changed(sp, spec)
-            add_edge("asset", sp, name, t.variant_count)
-            layer_items[t.layer].append({"path": f"/World/{t.layer}/render", "asset": str(tdir / f"{name}.usda"),
-                                         "variant": vnames[0], "type": name})
+            index = Index(shapes) if t.tile_clip else None
+            owned: dict[str, list[Shape]] = defaultdict(list)
+            if not t.tile_clip:
+                for s in shapes:
+                    if (tn := tile_of_shape(s)):
+                        owned[tn].append(s)
+            for tile, pieces in tile_pieces.items():
+                ox, oy = grid.origin_of_name(tile)
+                for k, piece in enumerate(pieces):
+                    region = piece.buffer(MARGIN)
+                    if t.tile_clip:
+                        sub = clip_aggregate([shapes[i] for i in index.near(region)], region)
+                        # the slab is the diorama base: every tile of the area gets one
+                        if not sub and name != "ground":
+                            continue
+                    else:
+                        sub = owned.get(tile, []) if k == 0 else []
+                        if not sub:
+                            continue
+                    wat = ([] if name == "water" else
+                           [{"rings": _rings(_to_local(w, ox, oy).rings), "level": level_of(w)} for w in
+                            clip_aggregate([water_index.shapes[i] for i in water_index.near(region)], region)])
+                    key = f"{name}_{tile}" + (f"_{k}" if k else "")
+                    rng = make_rng(seed, name, "aggregate", tile, k)
+                    spec = {"type": name, "key": key, "kind": t.kind, "seed": seed, "variants": t.variant_count,
+                            "tile": tile, "params": t.randomize({}, rng),
+                            "extent": _rings([list(_local(piece, ox, oy).exterior.coords)[:-1]]),
+                            "water": wat,
+                            "shapes": [{"kind": s.kind, "rings": _rings(_to_local(s, ox, oy).rings),
+                                        "params": {**s.params, "level": level_of(s)} if name == "water" else s.params,
+                                        "id": s.id} for s in sub]}
+                    if terr is not None:
+                        spec.update(terrain=str(tfile), raw_terrain=str(raw_file), tile_origin=[ox, oy])
+                    sp = build / "params" / name / tile / f"{key}.json"
+                    write_json_if_changed(sp, spec)
+                    add_edge("asset", sp, key, t.variant_count, tile,
+                             f" {tfile} {raw_file}" if terr is not None else "")
+                    tb[tile]["items"].append({"layer": t.layer, "path": f"{grid.tile_prim_path(tile)}/{t.layer}/render"
+                                              + (f"_{k}" if k else ""),
+                                              "asset": str(tdir / tile / f"{key}.usda"), "variant": vnames[0], "type": name})
         elif t.kind == "instanced":
             if not shapes:
                 continue
@@ -259,83 +411,131 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
             sp = build / "params" / name / f"{name}.json"
             write_json_if_changed(sp, lib)
             add_edge("library", sp, name, t.variant_count)
+            lib_outs[name] = str(tdir / f"{name}.usda")
             for s in shapes:
+                tile = tile_of_shape(s)
+                if tile is None:
+                    continue
+                tile_libs[tile].add(name)
                 rng = make_rng(seed, name, s.id)
                 sp_ = dict(s.params)
                 forced = sp_.pop("variant", None)
                 p = t.randomize(sp_, rng)
                 vi = rng.randrange(t.variant_count)
                 vi = _variant_index(forced, vnames, vi)
-                # the OSM prim already sits at the point (its Xform translate): `render` only
-                # carries the placement params
-                layer_items[t.layer].append({
-                    "path": f"{s.prim}/render", "asset": str(tdir / f"{name}.usda"),
+                # the OSM prim already sits at the point (its Xform translate): `render` carries the placement
+                # params and the height of the terrain under the anchor
+                gz = ground_z(*s.rings[0][0], on_water=t.on_water)
+                tb[tile]["items"].append({
+                    "layer": t.layer, "path": f"{s.prim}/render", "asset": str(tdir / f"{name}.usda"),
+                    "position": [0, 0, _r(gz)] if gz else None,
                     "variant": vnames[vi], "angle": p.get("angle", 0.0), "scale": p.get("scale", 1.0),
                     "instanceable": True, "type": name,
                     "meta": {"id": s.id, "params": p, "variant_index": vi}})
         else:  # footprint
-            used = set()
-            batches: dict[int, list[tuple[str, str, int]]] = defaultdict(list)
-            nbatch = max(1, math.ceil(len(shapes) / BATCH))
+            used: dict[str, set[str]] = defaultdict(set)
+            batches: dict[tuple[str, int], list[tuple[str, str, int]]] = defaultdict(list)
+            per_tile: dict[str, list[Shape]] = defaultdict(list)
             for s in shapes:
-                key = slug(s.prim.rsplit("/", 1)[-1])
-                while key in used:
-                    key += "_"
-                used.add(key)
-                poly = Polygon(s.rings[0], s.rings[1:])
-                if not poly.is_valid:
-                    poly = poly.buffer(0)
-                    if poly.geom_type != "Polygon":
-                        continue
-                c = poly.centroid
-                rel_poly = translate(poly, -c.x, -c.y)
-                rng = make_rng(seed, name, s.id)
-                sp_ = dict(s.params)
-                forced = sp_.pop("variant", None)
-                params = t.randomize(sp_, rng)
-                vi = _variant_index(forced, vnames, rng.randrange(t.variant_count))
-                params["footprint"] = _rings([list(rel_poly.exterior.coords)[:-1]]
-                                             + [list(r.coords)[:-1] for r in rel_poly.interiors])
-                if name.startswith("building"):
-                    blds.append({"id": s.id, "type": name, "poly": poly,
-                                 "height": float(params.get("height") or 10.0)})
-                    fr = street_front(poly, streets)
-                    if fr:
-                        for k in ("front_pt", "side_pt"):
-                            if k in fr:
-                                fr[k] = [_r(fr[k][0] - c.x), _r(fr[k][1] - c.y)]
-                        params.update(fr)
-                spec = {"type": name, "key": key, "kind": t.kind, "seed": seed,
-                        "variants": t.variant_count, "params": params, "origin": [_r(c.x), _r(c.y)]}
-                sp = build / "params" / name / f"{key}.json"
-                write_json_if_changed(sp, spec)
-                batches[int(short_hash(key, 6), 16) % nbatch].append((str(sp), key, t.variant_count))
-                layer_items[t.layer].append({
-                    "path": f"{s.prim}/render", "asset": str(tdir / f"{key}.usda"),
-                    "variant": vnames[vi], "position": [_r(c.x), _r(c.y), 0],
-                    "type": name, "meta": {"id": s.id, "osm_params": s.params, "variant_index": vi}})
+                if (tn := tile_of_shape(s)):
+                    per_tile[tn].append(s)
+            for tile, tshapes in per_tile.items():
+                ox, oy = grid.origin_of_name(tile)
+                nbatch = max(1, math.ceil(len(tshapes) / BATCH))
+                for s in tshapes:
+                    key = slug(s.prim.rsplit("/", 1)[-1])
+                    while key in used[tile]:
+                        key += "_"
+                    used[tile].add(key)
+                    poly = Polygon(s.rings[0], s.rings[1:])
+                    if not poly.is_valid:
+                        poly = poly.buffer(0)
+                        if poly.geom_type != "Polygon":
+                            continue
+                    c = poly.centroid
+                    z0 = z1 = 0.0
+                    if terr is not None:  # the building stands at the highest point of its outline
+                        z0, z1 = terr.footprint_range(poly)
+                    rel_poly = translate(poly, -c.x, -c.y)
+                    rng = make_rng(seed, name, s.id)
+                    sp_ = dict(s.params)
+                    forced = sp_.pop("variant", None)
+                    params = t.randomize(sp_, rng)
+                    vi = _variant_index(forced, vnames, rng.randrange(t.variant_count))
+                    params["footprint"] = _rings([list(rel_poly.exterior.coords)[:-1]]
+                                                 + [list(r.coords)[:-1] for r in rel_poly.interiors])
+                    if name.startswith("building"):
+                        blds.append({"id": s.id, "type": name, "poly": poly,
+                                     "height": float(params.get("height") or 10.0)})
+                        ring = proxy.box_footprint(_local(poly, ox, oy))
+                        if ring:
+                            tb[tile]["buildings"].append({"ring": ring, "h": round(float(params.get("height") or FALLBACK_HEIGHT), 1),
+                                                          "c": proxy.BUILDING_COLORS.get(name, proxy.DEFAULT_BUILDING_COLOR),
+                                                          "z": [_r(z0 - 0.3), _r(z1)]})
+                        fr = street_front(poly, streets)
+                        if fr:
+                            for k in ("front_pt", "side_pt"):
+                                if k in fr:
+                                    fr[k] = [_r(fr[k][0] - c.x), _r(fr[k][1] - c.y)]
+                            params.update(fr)
+                    spec = {"type": name, "key": key, "kind": t.kind, "seed": seed, "tile": tile,
+                            "variants": t.variant_count, "params": params, "origin": [_r(c.x), _r(c.y)]}
+                    if z1 - z0 > 0.3:  # a plinth reaches the lowest point of the outline
+                        spec["plinth"] = _r(z1 - z0 + 0.3)
+                    sp = build / "params" / name / tile / f"{key}.json"
+                    write_json_if_changed(sp, spec)
+                    batches[(tile, int(short_hash(key, 6), 16) % nbatch)].append((str(sp), key, t.variant_count))
+                    tb[tile]["items"].append({
+                        "layer": t.layer, "path": f"{s.prim}/render", "asset": str(tdir / tile / f"{key}.usda"),
+                        "variant": vnames[vi], "position": [_r(c.x - ox), _r(c.y - oy), _r(z1 + (ground_ctx.LIFT if terr is not None else 0.0))],
+                        "type": name, "meta": {"id": s.id, "osm_params": s.params, "variant_index": vi}})
             # one ninja edge per batch: python + build123d start-up dominates small assets
-            for i, members in sorted(batches.items()):
+            for (tile, i), members in sorted(batches.items()):
                 members.sort()
                 bouts = []
                 for _, key, nvar in members:
-                    bouts += [str(tdir / f"{key}.usda")] + [str(tdir / f"{key}.v{v}.usdc") for v in range(nvar)]
+                    bouts += [str(tdir / tile / f"{key}.usda")] + [str(tdir / tile / f"{key}.v{v}.usdc") for v in range(nvar)]
                 outs.extend(bouts)
+                tb[tile]["outs"].extend(bouts)
                 edges.append(f"build {' '.join(bouts)}: batch {' '.join(m[0] for m in members)} | {deps}\n"
-                             f"  outdir = {tdir}\n")
+                             f"  outdir = {tdir / tile}\n")
         if outs:  # an empty phony would be dirty forever
             phonies[name] = outs
 
-    # layers + scene
+    # tile proxies: crude geometry of the OSM data (buildings were added above), then the tile layers + scene
+    green_index = Index([g for g in culled.get("ground", []) if g.kind == "polygon" and g.params.get("landuse") in GREEN])
     core = " ".join(registry.core_files())
     layer_files = []
-    for layer, items in layer_items.items():
-        lp = build / "params" / "layers" / f"{layer}.json"
-        write_json_if_changed(lp, {"layer": layer, "items": items, "seed": seed})
-        lf = build / "scene" / "layers" / f"{layer}.usda"
+    tile_targets = []
+    for tile, pieces in tile_pieces.items():
+        ox, oy = grid.origin_of_name(tile)
+        region = unary_union(pieces)
+        px = {"ground": [[(round(x, 2), round(y, 2)) for x, y in list(_local(g, ox, oy).exterior.coords)[:-1]] for g in pieces],
+              "water": [], "green": [], "buildings": tb[tile]["buildings"]}
+        if terr is not None:
+            px.update(terrain=str(tfile), origin=[ox, oy])
+        for i in water_index.near(region):
+            for g in _polys(water_index.geoms[i].intersection(region)):
+                g = _local(g.simplify(1.0), ox, oy)
+                if not g.is_empty and g.geom_type == "Polygon" and g.area > 20:
+                    px["water"].append({"rings": _rings([list(g.exterior.coords)[:-1]] + [list(r.coords)[:-1] for r in g.interiors]),
+                                        "level": level_of(water_index.shapes[i])})
+        for i in green_index.near(region):
+            col = LANDUSE_COLORS.get(green_index.shapes[i].params.get("landuse"), LANDUSE_COLORS["default"])
+            for g in _polys(green_index.geoms[i].intersection(region)):
+                g = _local(g.simplify(1.0), ox, oy)
+                if not g.is_empty and g.geom_type == "Polygon" and g.area > 30:
+                    px["green"].append({"rings": _rings([list(g.exterior.coords)[:-1]] + [list(r.coords)[:-1] for r in g.interiors]),
+                                        "c": col})
+        mp = build / "params" / "tiles" / f"{tile}.json"
+        write_json_if_changed(mp, {"tile": tile, "seed": seed, "items": tb[tile]["items"], "proxy": px})
+        lf = build / "scene" / "tiles" / f"{tile}.usda"
         layer_files.append(str(lf))
-        deps_l = " ".join(f"assets_{n}" for n, t in types.items() if t.layer == layer and n in phonies)
-        edges.append(f"build {lf}: layer {lp} | {core} || {deps_l}\n")
+        tile_outs = tb[tile]["outs"] + [lib_outs[n] for n in sorted(tile_libs[tile])]
+        edges.append(f"build {lf}: tile {mp} | {core}" + (f" {tfile}" if terr is not None else "")
+                     + (f" || {' '.join(tile_outs)}" if tile_outs else "") + "\n")
+        edges.append(f"build tile_{tile}: phony {lf}\n")
+        tile_targets.append(f"tile_{tile}")
     civic_polys = sorted((Polygon(g.rings[0]) for g in culled.get("building_civic", [])), key=lambda p: -p.area)
     # many civic buildings: look at the largest one that is not a huge slab (church/school, not an arena)
     civic = [p.centroid for p in ([q for q in civic_polys if q.area < 4000][:1] if len(civic_polys) > 4 else civic_polys)]
@@ -343,18 +543,20 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     from .cameras import plan_cameras
     wpolys = [Polygon(g.rings[0], g.rings[1:]).buffer(0) for g in culled.get("water", []) if g.kind == "polygon"]
     cameras = plan_cameras(ext_poly, sorted(blds, key=lambda b: b["id"]),
-                           [w for w in wpolys if w.geom_type == "Polygon" and not w.is_empty])
+                           [w for w in wpolys if w.geom_type == "Polygon" and not w.is_empty], terrain=terr)
     sj = build / "params" / "scene.json"
     write_json_if_changed(sj, {"area": area, "seed": seed, "center": [_r(v) for v in center],
-                               "radius": _r(radius), "rect": rect, "focus": focus, "cameras": cameras, "layers": list(layer_items),
-                               "selection": str(scene_path)})
+                               "radius": _r(radius), "rect": rect, "focus": focus, "cameras": cameras,
+                               "tiles": list(tile_pieces), "selection": str(scene_path),
+                               "terrain": str(tfile) if terr is not None else None})
     scene = build / "scene" / "scene.usda"
     asset_deps = " ".join(f"assets_{n}" for n in phonies)
     # the scene and its renders also depend on the selection layer and the OSM layer files
     src = " ".join(_rel(f) for f in data.layer_files)
-    edges.append(f"build {scene}: scene {sj} {' '.join(layer_files)} | {core} {src}\n")
+    edges.append(f"build {scene}: scene {sj} {' '.join(layer_files)} | {core} {src}" + (f" {tfile}" if terr is not None else "") + "\n")
     for n, outs in phonies.items():
         edges.append(f"build assets_{n}: phony {' '.join(outs)}\n")
+    edges.append(f"build tiles: phony {' '.join(tile_targets)}\n")
     all_targets = [str(scene)]
     for cam, png in (("iso", "scene"), ("top", "scene_top"), ("close", "scene_close"), ("close_street", "scene_close_street"),
                      *((c, f"scene_{c}") for c in cameras if c not in ("iso", "top"))):
@@ -406,9 +608,9 @@ rule batch
 rule library
   command = {CMD} asset $in -o $usda
   description = LIBRARY $usda
-rule layer
-  command = {CMD} layer $in -o $out
-  description = LAYER $out
+rule tile
+  command = {CMD} tile $in -o $out
+  description = TILE $out
 rule scene
   command = {CMD} scene $in -o $out
   description = SCENE $out
@@ -448,5 +650,6 @@ rule stats
         pkg = Path(__file__).parent
         files = sorted(str(p.relative_to(Path.cwd())) if p.is_relative_to(Path.cwd()) else str(p)
                        for p in pkg.rglob("*.py"))
-        write_if_changed(depfile, f"{out_ninja}: " + " ".join(_rel(f) for f in data.layer_files) + " " + " ".join(files) + "\n")
+        dem = f" {terrain_mod.DEFAULT_PATH}" if terr is not None else ""
+        write_if_changed(depfile, f"{out_ninja}: " + " ".join(_rel(f) for f in data.layer_files) + " " + " ".join(files) + dem + "\n")
     return counts

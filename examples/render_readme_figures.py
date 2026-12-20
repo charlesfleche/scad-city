@@ -9,6 +9,7 @@ build/readme_figures/<area>/ that sublayers scene.usda and adds a camera plus it
   variants-church.png       one church, same camera, each value of the `render` prim's "variant" variantSet
   variants-residential.png  the same for a residential triplex
   override-nordelec.png     Nordelec before (OSM params: 4 levels, 12.8 m) / after (the selection layer's 8 levels, 33.6 m)
+  royal-mountain.png        (area royal) Mont-Royal seen from downtown: the city placed on the terrain
 
 The "before" asset is a real build of the building from its OSM params (`scad-city asset`) in a scratch
 directory; the temp layer then re-points the `render` prim's reference at it. Everything else is identical.
@@ -41,8 +42,22 @@ NORDELEC = dict(key="rel_5182708", layer="industrial", az=45, el=22, focal=40, f
 TILE = (480, 360)
 
 
+AREA = "psc"
+
+
+def ground_at(x: float, y: float) -> float:
+    """Terrain height of the area being shot (0 when the scene is flat)."""
+    f = ROOT / "build" / AREA / "terrain.npy"
+    if not f.exists():
+        return 0.0
+    from scad_city.terrain import Terrain
+    return float(Terrain.load(f).height(x, y))
+
+
 def spec_of(area: str, type_name: str, key: str) -> dict:
-    return json.loads((ROOT / "build" / area / "params" / type_name / f"{key}.json").read_text())
+    """The param spec of one building (they live in per-tile folders: params/<type>/<tile>/<key>.json)."""
+    path = next((ROOT / "build" / area / "params" / type_name).glob(f"*/{key}.json"))
+    return json.loads(path.read_text())
 
 
 def variant_names(usda: Path) -> list[str]:
@@ -60,7 +75,8 @@ def frame(spec: dict, cam: dict, height: float | None = None, aspect: float = 4 
     fx, fy = np.array(p["front_pt"], float) - fp.mean(0)
     az = math.degrees(math.atan2(fx, -fy)) + cam["az"]  # camera at target + (sin az, -cos az) * d
     h = height or cam.get("zmax") or p["height"]  # zmax: tallest variant (spires), p['height'] is only the walls
-    pts = [(x + ox, y + oy, z) for x, y in fp for z in (0.0, h)]
+    zb = ground_at(ox, oy)  # the building stands on the terrain
+    pts = [(x + ox, y + oy, zb + z) for x, y in fp for z in (0.0, h)]
     old, cameras.ASPECT = cameras.ASPECT, aspect
     try:
         eye, target = cameras.fit_view(pts, az, cam["el"], cam["focal"], cam["fill"])
@@ -69,14 +85,14 @@ def frame(spec: dict, cam: dict, height: float | None = None, aspect: float = 4 
     return list(eye), list(target), cam["focal"]
 
 
-def camera_usda(eye, target, focal, aspect=4 / 3) -> str:
+def camera_usda(eye, target, focal, aspect=4 / 3, near=1.0, far=40000.0) -> str:
     """A `fig_cam` Camera def (to sit under /World) looking from `eye` at `target`."""
     dx, dy, dz = (t - e for t, e in zip(target, eye))
     az = math.degrees(math.atan2(-dx, dy))
     down = math.degrees(math.atan2(-dz, math.hypot(dx, dy)))
     return f'''    def Camera "fig_cam"
     {{
-        float2 clippingRange = (1, 40000)
+        float2 clippingRange = ({near}, {far})
         float focalLength = {focal}
         float horizontalAperture = 36
         float verticalAperture = {36 / aspect}
@@ -138,13 +154,13 @@ def save(img: Image.Image, name: str) -> None:
 
 def variants_figure(area: str, cfg: dict, type_name: str, name: str, work: Path, scene: Path) -> None:
     spec = spec_of(area, type_name, cfg["key"])
-    names = variant_names(ROOT / "build" / area / "assets" / type_name / f"{cfg['key']}.usda")
+    names = variant_names(ROOT / "build" / area / "assets" / type_name / spec["tile"] / f"{cfg['key']}.usda")
     cam = camera_usda(*frame(spec, cfg))
     tiles = []
     for v in names:
         # the selection is authored on the `render` prim that the layer files already define
         prim = f'over "render" (\n    variants = {{\n        string variant = "{v}"\n    }}\n)\n{{\n}}'
-        layer = write_layer(work / f"{name}_{v}.usda", scene, cam, f"{cfg['layer']}/{cfg['key']}", prim)
+        layer = write_layer(work / f"{name}_{v}.usda", scene, cam, f"tiles/{spec['tile']}/{cfg['layer']}/{cfg['key']}", prim)
         tiles.append((shoot(layer, work / f"{name}_{v}.png", TILE[0]), v))
     save(labelled(tiles, 3), f"{name}.png")
 
@@ -166,23 +182,38 @@ def nordelec_figure(area: str, cfg: dict, work: Path, scene: Path) -> None:
     subprocess.run(["uv", "run", "--no-sync", "scad-city", "asset", str(spec_path), "-o", str(asset)], cwd=ROOT, check=True)
     prim = f'over "render" (\n    references = @{asset}@\n)\n{{\n}}'
     before_l, after_l = work / "nordelec_before.usda", work / "nordelec_after.usda"
-    write_layer(before_l, scene, cam, f"{cfg['layer']}/{key}", prim)
-    write_layer(after_l, scene, cam, f"{cfg['layer']}/{key}", "")
+    write_layer(before_l, scene, cam, f"tiles/{spec['tile']}/{cfg['layer']}/{key}", prim)
+    write_layer(after_l, scene, cam, f"tiles/{spec['tile']}/{cfg['layer']}/{key}", "")
     before = shoot(before_l, work / "nordelec_before.png", 800)
     after = shoot(after_l, work / "nordelec_after.png", 800)
     save(labelled([(before, "OSM tags: 4 levels, 12.8 m (base layer)"),
                    (after, f"selection layer override: 8 levels, {after_h} m")], 2), "override-nordelec.png")
 
 
+def royal_figure(work: Path, scene: Path) -> None:
+    """Mont-Royal from the east (downtown in front, the mountain park behind): the point of the terrain work."""
+    az, el, focal, dist = 78.0, 27.0, 38.0, 1900.0
+    f, _, _ = cameras._basis(az, el)
+    target = np.array([-120.0, 170.0, ground_at(-120.0, 170.0) - 30.0])
+    eye = target - dist * f
+    cam = camera_usda(list(eye), list(target), focal, aspect=16 / 9, near=300.0, far=12000.0)  # a far near plane: the 2 cm decals would z-fight
+    layer = write_layer(work / "royal_mountain.usda", scene, cam)
+    save(shoot(layer, work / "royal_mountain.png", 1600), "royal-mountain.png")
+
+
 def main(argv: list[str]) -> None:
+    global AREA
     if not argv:
         sys.exit(__doc__)
     area, which = argv[0], argv[1:] or ["variants-church", "variants-residential", "override-nordelec"]
+    AREA = area
     scene = (ROOT / "build" / area / "scene" / "scene.usda").resolve()
     if not scene.exists():
         sys.exit(f"{scene} is missing: run `uvx ninja` first")
     work = ROOT / "build" / "readme_figures" / area
     work.mkdir(parents=True, exist_ok=True)
+    if "royal-mountain" in which:
+        royal_figure(work, scene)
     if "variants-church" in which:
         variants_figure(area, CHURCH, "building_civic", "variants-church", work, scene)
     if "variants-residential" in which:

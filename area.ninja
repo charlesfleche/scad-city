@@ -1,4 +1,5 @@
 # Shared by build.ninja and full.ninja; each sets `area` (a folder in scenes/) then includes this.
+#   0. scad-city dem                (the terrain: build/dem/island.npy, downloaded once; offline it warns and the scene is built flat)
 #   1. uv sync                      (stamp file)
 #   2. scad-city plan <selection>   -> build/$area/scene.ninja (+ param files; the depfile lists osm.usd[ac] and src/)
 #   3. ninja -f build/$area/scene.ninja -> assets, layers, scene, contact sheets, renders
@@ -24,7 +25,14 @@ rule inner
 
 build build/.synced: sync pyproject.toml uv.lock
 
-build $inner_ninja: plan $scene || build/.synced
+# The island terrain (NRCan MRDEM-30, a few MB window of a COG): a no-op once cached. The plan reads it when it exists
+# (its depfile lists it, so a new DEM re-plans); if the download fails the scene is built flat, with a warning.
+rule dem
+  command = uv run --no-sync scad-city dem || echo "warning: no terrain (offline?), the scene is built flat"
+  description = DEM build/dem/island.npy
+build build/dem/island.npy: dem || build/.synced
+
+build $inner_ninja: plan $scene || build/.synced build/dem/island.npy
 
 # Phony output that never exists, so the inner ninja is always consulted (it is a no-op
 # when everything is up to date).

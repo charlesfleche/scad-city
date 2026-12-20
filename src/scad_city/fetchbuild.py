@@ -1,39 +1,46 @@
-"""OSM data -> `scenes/<area>/osm.usda` (the `scad-city import` command)."""
+"""OSM data -> `scenes/<area>/osm.usda` + `osm/<tile>.usdc` (the `scad-city import` command).
+
+Input is either one Overpass JSON (`build/osm/<area>.json`, psc and psc-full) or a folder of per-tile
+Overpass-format files (`build/osm/<area>/<tile>.json`, the island: see `pbf.py`). Both end the same way:
+every element belongs to the tile holding its centroid, and each tile gets its own OSM layer.
+"""
 
 from __future__ import annotations
 
+import json
+import os
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from pxr import Sdf
 
-from . import guide, registry, usdio
+from . import grid, guide, registry, usdio
 from .geo import Projection
 from .osm import OsmData
 
 
-MAX_USDA_BYTES = 20_000_000  # bigger OSM layers are stored as binary osm.usdc
-MIN_CRATE_BYTES = MAX_USDA_BYTES // 5  # a usdc above this is certainly > 20 MB as usda (usda is ~7x bigger): skip the export
-
-
 def existing_osm_layer(folder: Path) -> Path | None:
-    """scenes/<area>/osm.usda or osm.usdc, whichever exists."""
-    for ext in ("usda", "usdc"):
-        if (folder / f"osm.{ext}").exists():
-            return folder / f"osm.{ext}"
-    return None
+    """scenes/<area>/osm.usda (the root that sublayers the tile layers), if it exists."""
+    f = Path(folder) / "osm.usda"
+    return f if f.exists() else None
 
 
 def previous_meta(folder: Path) -> dict:
-    """Metadata of an existing OSM layer (keeps the origin/seed stable across re-fetches, because
-    the selection layer's boundary is stored in local meters)."""
+    """Metadata of an existing OSM layer (keeps the seed stable across re-imports)."""
     old = existing_osm_layer(folder)
     layer = Sdf.Layer.FindOrOpen(str(old)) if old else None
     return usdio._from_usd(layer.customLayerData.get(usdio.META_KEY, {})) if layer else {}
 
 
+def tile_files(area: str, root: str | Path = "build/osm") -> list[Path]:
+    """The per-tile Overpass files `<root>/<area>/t_e*.json` (empty when the area is a single JSON)."""
+    folder = Path(root) / area
+    return sorted(folder.glob("t_e*.json")) if folder.is_dir() else []
+
+
 def collect_shapes(osm: OsmData, proj: Projection, seed: int) -> dict[str, list]:
     """Every element matched by an asset type (first match wins), then the invented ones
-    (`AssetType.generate`: scattered trees, lamps along roads...)."""
+    (`AssetType.generate`: scattered trees, lamps along roads...). Island meters."""
     types = registry.all_types()
     by_asset: dict[str, list] = {n: [] for n in types}
     for el in osm.tagged_elements():
@@ -50,55 +57,60 @@ def collect_shapes(osm: OsmData, proj: Projection, seed: int) -> dict[str, list]
     return by_asset
 
 
-def build_osm_layer(osm_data: dict, folder: str | Path, area: str, seed: int | None = None,
-                    command: list[str] | None = None, fmt: str = "auto") -> tuple[Path, dict[str, int]]:
-    """Write `<folder>/osm.usda` (or osm.usdc: `fmt` usdc, or auto = usdc above 20 MB) and point
-    the selection layer at it. Returns (file, prim count per asset type)."""
+def _one_tile(args) -> tuple[str, dict[str, int]]:
+    """Worker: one tile JSON -> `<folder>/osm/<tile>.<ext>` (only the elements this tile owns)."""
+    src, out, seed = args
+    tile = Path(src).stem
+    data = json.loads(Path(src).read_text())
+    data.setdefault("scad_city", {})["bbox"] = list(grid.tile_bbox_latlon(*grid.parse_tile_name(tile)))
+    shapes = collect_shapes(OsmData(data), grid.projection(), seed)
+    owned = {a: [s for s in items if guide.owner_tile(s) == tile] for a, items in shapes.items()}
+    owned = {a: v for a, v in owned.items() if v}
+    return tile, guide.write_tile_layer(out, tile, owned) if owned else {}  # no layer for a tile that owns nothing
+
+
+def build_osm_layer(osm_data: dict | None, folder: str | Path, area: str, seed: int | None = None,
+                    command: list[str] | None = None, fmt: str = "auto",
+                    tile_jsons: list[Path] | None = None) -> tuple[Path, dict[str, int]]:
+    """Write `<folder>/osm.usda` + `<folder>/osm/<tile>.usdc` (`fmt` usda: text tile layers) from one Overpass dict
+    or, when `tile_jsons` is given, from per-tile files. Returns (osm.usda, prim count per asset type)."""
+    import shutil
+
     folder = Path(folder)
-    out = folder / "osm.usda"
-    osm = OsmData(osm_data)
-    if osm.bbox is None:
-        raise ValueError("OSM json has no bbox (re-run `scad-city import`)")
-    south, west, north, east = osm.bbox
+    ext = "usda" if fmt == "usda" else "usdc"
     old = previous_meta(folder)
-    lat0, lon0 = old.get("origin") or ((south + north) / 2, (west + east) / 2)
     seed = int(old.get("seed", 0)) if seed is None else seed
-    proj = Projection(lat0, lon0)
-    shapes = collect_shapes(osm, proj, seed)
-    meta = {"area": area, "origin": [lat0, lon0], "bbox": list(osm.bbox), "seed": seed,
-            "command": command or [], "units": "meters, Z-up, x=east y=north around origin"}
-    stale = existing_osm_layer(folder)
-    # Author straight into binary osm.usdc (fast to save), then export usda only when it is wanted:
-    # text-saving a 100+ MB layer just to measure it and convert it was a large share of the import.
-    crate = out.with_suffix(".usdc")
-    counts = guide.write_osm_layer(crate, shapes, meta)
-    out = crate
-    if fmt == "usda" or (fmt == "auto" and crate.stat().st_size <= MIN_CRATE_BYTES):
-        text = crate.with_suffix(".usda")
-        layer = Sdf.Layer.FindOrOpen(str(crate))
-        layer.Export(str(text))
-        del layer
-        if fmt == "usda" or text.stat().st_size <= MAX_USDA_BYTES:
-            crate.unlink()
-            out = text
+    counts: dict[str, int] = {n: 0 for n in registry.all_types()}
+    files: list[Path] = []
+    if tile_jsons:
+        shutil.rmtree(folder / "osm", ignore_errors=True)
+        jobs = [(str(f), str(folder / "osm" / f"{f.stem}.{ext}"), seed) for f in tile_jsons]
+        if len(jobs) > 4:
+            with ProcessPoolExecutor(max_workers=os.cpu_count()) as pool:
+                results = list(pool.map(_one_tile, jobs, chunksize=4))
         else:
-            text.unlink()
-    for other in (folder / "osm.usda", folder / "osm.usdc"):
-        if other != out and other.exists():
-            other.unlink()
-    del stale
-    point_selection_at(folder, out)
+            results = [_one_tile(j) for j in jobs]
+        for (_, out, _), (_, c) in zip(jobs, results):
+            if c:
+                files.append(Path(out))
+            for n, v in c.items():
+                counts[n] += v
+        boxes = [grid.tile_bbox_latlon(*grid.parse_tile_name(f.stem)) for f in tile_jsons]
+        bbox = [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
+    else:
+        osm = OsmData(osm_data)
+        if osm.bbox is None:
+            raise ValueError("OSM json has no bbox (re-run `scad-city import`)")
+        bbox = list(osm.bbox)
+        shapes = collect_shapes(osm, grid.projection(), seed)
+        shutil.rmtree(folder / "osm", ignore_errors=True)
+        for tile, per_asset in sorted(guide.by_tile(shapes).items()):
+            f = folder / "osm" / f"{tile}.{ext}"
+            for n, c in guide.write_tile_layer(f, tile, per_asset).items():
+                counts[n] += c
+            files.append(f)
+    meta = {"area": area, "origin": [grid.ORIGIN_LAT, grid.ORIGIN_LON], "bbox": bbox, "seed": seed,
+            "tile_size": grid.SIZE, "tiles": len(files), "command": command or [],
+            "units": "meters, Z-up, x=east y=north around origin; tile layers are local to their tile corner"}
+    out = guide.write_osm_root(folder, files, meta)
     return out, counts
-
-
-def point_selection_at(folder: Path, osm_file: Path):
-    """Fix the `./osm.usd[ac]` sublayer entry of an existing selection layer (the format may change)."""
-    sel = folder / "scene.usda"
-    if not sel.exists():
-        return
-    layer = Sdf.Layer.FindOrOpen(str(sel))
-    paths = list(layer.subLayerPaths)
-    new = [f"./{osm_file.name}" if p in ("./osm.usda", "./osm.usdc") else p for p in paths]
-    if new != paths:
-        layer.subLayerPaths[:] = new
-        layer.Save()

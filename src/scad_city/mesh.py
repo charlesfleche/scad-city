@@ -35,9 +35,10 @@ class Mesh:
         return len(self.triangles)
 
 
-def tessellate(parts: list[Part], tolerance: float = TOLERANCE, angular: float = ANGULAR) -> Mesh:
+def tessellate(parts: list[Part], tolerance: float = TOLERANCE, angular: float = ANGULAR, ground=None) -> Mesh:
     """Tessellate and merge parts. Vertices are per-face, so planar faces stay flat-shaded
-    and curved faces get smooth area-weighted normals."""
+    and curved faces get smooth area-weighted normals. `ground(x, y)` (aggregates on the terrain): the ambient
+    occlusion is measured from the terrain, not from z = 0."""
     lit_parts = [p for p in parts if p.lit]
     if lit_parts:
         parts = [p for p in parts if not p.lit]
@@ -45,6 +46,15 @@ def tessellate(parts: list[Part], tolerance: float = TOLERANCE, angular: float =
     offset = 0
     for part in parts:
         if part.shape is None:
+            continue
+        if hasattr(part.shape, "arrays"):  # already numpy (draped parts)
+            a, t = part.shape.arrays()
+            if not len(t):
+                continue
+            pts.append(np.asarray(a, dtype=np.float64))
+            tris.append(np.asarray(t, dtype=np.int64) + offset)
+            cols.append(np.tile(np.array(part.color, dtype=np.float32), (len(a), 1)))
+            offset += len(a)
             continue
         verts, t = part.shape.tessellate(tolerance, angular)
         if not t:
@@ -69,7 +79,8 @@ def tessellate(parts: list[Part], tolerance: float = TOLERANCE, angular: float =
     ln = np.linalg.norm(normals, axis=1, keepdims=True)
     normals = np.where(ln > 1e-12, normals / np.maximum(ln, 1e-12), [0, 0, 1])
     if AO_ENABLED:
-        colors = apply_ao(points, normals, colors)
+        rel = points if ground is None else points - np.stack([np.zeros(len(points)), np.zeros(len(points)), ground(points[:, 0], points[:, 1])], axis=1)
+        colors = apply_ao(rel, normals, colors)
     return Mesh(points.astype(np.float32), triangles.astype(np.int32),
                 normals.astype(np.float32), colors, lit)
 

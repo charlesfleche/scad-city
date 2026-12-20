@@ -7,10 +7,13 @@ from shapely.ops import unary_union
 
 import math
 
+import numpy as np
 from shapely.geometry import box as sbox
+from shapely.geometry.polygon import orient
 
 from ..palette import hex_color, shade
-from ..mesh import flat_parts
+from .. import ground_ctx
+from ..mesh import Raw, flat_parts
 from ..trim import extrude_geom_nb as extrude_geom
 from .base import AssetType, Param, Part
 
@@ -90,6 +93,26 @@ BANK = 0.6  # canal wall thickness (m)
 CANAL_BED = -2.4  # canal floor level (m)
 
 
+def skirt(geom, depth: float, step: float = 10.0) -> list[Part]:
+    """Soil wall along the outline of `geom` from the floor (z = -depth, absolute) up to the terrain (final coordinates)."""
+    r = Raw()
+    soil = hex_color(SOIL)
+    for g in getattr(geom, "geoms", [geom]):
+        if g.geom_type != "Polygon":
+            continue
+        g = orient(g, 1.0)
+        for ring in [g.exterior, *g.interiors]:
+            pts = np.asarray(ring.coords)
+            for a, b in zip(pts[:-1], pts[1:]):
+                n = max(1, int(math.ceil(math.dist(a, b) / step)))
+                xs, ys = np.linspace(a[0], b[0], n + 1), np.linspace(a[1], b[1], n + 1)
+                zs = ground_ctx.height(xs, ys) - 0.25
+                for i in range(n):
+                    r.poly([(xs[i], ys[i], -depth), (xs[i + 1], ys[i + 1], -depth),
+                            (xs[i + 1], ys[i + 1], zs[i + 1]), (xs[i], ys[i], zs[i])])
+    return [Part(r, soil, fixed=True)] if r.t else []
+
+
 def classify(tags: dict) -> str | None:
     if tags.get("leisure") in LEISURE_TAGS:
         return "park" if tags["leisure"] == "common" else tags["leisure"]
@@ -114,6 +137,7 @@ class Ground(AssetType):
     variant_names = ["default"]
     variant_count = 1
     guide_color = "#9ad77a"
+    drape_lift = 0.0
     params = [
         Param("landuse", str, "residential", "Land class of each polygon (per-shape OSM param)",
               choices=sorted(LANDUSE_COLORS), from_osm=True),
@@ -140,9 +164,15 @@ class Ground(AssetType):
         ext = rings_to_polygon(extent)
         wat = unary_union([rings_to_polygon(w["rings"]) for w in water]).buffer(BANK) if water else None
         land = ext.difference(wat) if wat is not None else ext
-        parts = [Part(s, hex_color(SOIL)) for s in extrude_geom(ext, -d, CANAL_BED)]
-        parts += [Part(s, hex_color(SOIL)) for s in extrude_geom(land, CANAL_BED, -0.4)]
-        parts += [Part(s, hex_color(TOPSOIL)) for s in extrude_geom(land, -0.4, 0)]
+        if ground_ctx.active():
+            # on the terrain: the soil top is a decal 0.25 m under the draped landuse decals, with a skirt down to
+            # the slab floor (-d, absolute) along the edge of the area; everything but the skirt is draped by assetgen
+            parts = flat_parts(land, -0.25, hex_color(TOPSOIL))
+            parts += skirt(ext, d)
+        else:
+            parts = [Part(s, hex_color(SOIL)) for s in extrude_geom(ext, -d, CANAL_BED)]
+            parts += [Part(s, hex_color(SOIL)) for s in extrude_geom(land, CANAL_BED, -0.4)]
+            parts += [Part(s, hex_color(TOPSOIL)) for s in extrude_geom(land, -0.4, 0)]
         # Height stack (m): slab top 0.00 < landuse 0.02 (residential/industrial...) / 0.04 (parks) / 0.06
         # (parking, pitch, playground) < paths 0.08 < asphalt 0.10 < markings 0.12 < sidewalks 0.22 (road.py).
         # Landuse polygons never overlap: each class is clipped by the higher-priority ones.

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import shapely
 from shapely.geometry import LineString
+
+from .. import ground_ctx
 from shapely.ops import unary_union
 
 from ..palette import hex_color
@@ -28,6 +31,8 @@ class Railway(AssetType):
         return ['way["railway"~"^(rail|light_rail|tram|siding|spur)$"]["tunnel"!="yes"]']
 
     def match(self, tags):
+        if tags.get("tunnel") not in (None, "", "no"):  # the Mont-Royal tunnel is not on the surface
+            return False
         return tags.get("railway") in ("rail", "light_rail", "tram", "siding", "spur")
 
     def osm_params(self, tags):
@@ -45,8 +50,11 @@ class Railway(AssetType):
                 except Exception:
                     pass
         rails = unary_union(rails).intersection(ext)
-        return ([Part(s, hex_color(BED)) for s in extrude_geom(bed.simplify(0.1), 0, 0.16)]
-                + [Part(s, hex_color(RAIL)) for s in extrude_geom(rails.simplify(0.03), 0.16, 0.28)])
+        bed, rails = bed.simplify(0.1), rails.simplify(0.03)
+        if ground_ctx.active():  # vertices every 6 m along the outline: a 1 km strip triangulates into short triangles
+            bed, rails = shapely.segmentize(bed, 6.0), shapely.segmentize(rails, 6.0)
+        return ([Part(s, hex_color(BED)) for s in extrude_geom(bed, 0, 0.16)]
+                + [Part(s, hex_color(RAIL)) for s in extrude_geom(rails, 0.16, 0.28)])
 
     def sample(self, rng):
         mk = lambda pts: {"rings": [pts], "params": {}}

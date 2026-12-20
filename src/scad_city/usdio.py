@@ -1,8 +1,8 @@
 """Reading and writing USD layers (pxr API only). Z-up, meters.
 
 Layout (see docs/DESIGN.md): asset interface layer with a `variant` variant set whose
-variants payload a `.vN.usdc` geometry layer; scene layers referencing assets; a scene
-root sublayering all layers.
+variants payload a `.vN.usdc` geometry layer; one scene layer per tile referencing assets; a scene
+root sublayering all tile layers.
 """
 
 from __future__ import annotations
@@ -200,31 +200,49 @@ def rel(from_file: str | Path, target: str | Path) -> str:
     return r if r.startswith(".") else "./" + r
 
 
-def write_layer(path: str | Path, layer: str, items: list[dict], meta: dict):
-    """Generated scene layer: `render` prims authored on the SAME paths as the OSM prims.
+def write_tile_layer(path: str | Path, tile: str, items: list[dict], proxy: dict | None, meta: dict) -> int:
+    """Generated layer of one tile: the tile prim, its layer prims and a `render` prim per item on the SAME paths
+    as the OSM prims (`/World/tiles/<tile>/<layer>/<name>/render`), plus the tile `proxy`.
 
-    The layer holds only `over`s for the OSM prims (`/World/<layer>/<name>`, defined in osm.usda)
-    and one `def Xform "render"` child per item, referencing the asset.
-    item = {path: "/World/<layer>/<name>/render", asset, variant (name), position, angle, scale,
-            instanceable, type, meta}
-    """
+    item = {layer, path, asset, variant (name), position (tile-local), angle, scale, instanceable, meta}
+    Every layer prim gets `purpose = render` (the `render` children inherit it, the OSM `guide` meshes keep
+    theirs) and a `proxyPrim` relationship to `<tile>/proxy`: usdview shows the proxy and hides the render
+    geometry by default (Display > Show Render), and `UsdGeomImageable.ComputeProxyPrim` finds the proxy.
+    Returns the proxy triangle count."""
+    from . import grid, proxy as proxymod, tiles
+
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.unlink(missing_ok=True)
     lay = Sdf.Layer.CreateNew(str(path))
     lay.defaultPrim = "World"
-    for it in items:
-        prim = sdf_prim(lay, it["path"], "Xform")
-        prim.referenceList.Add(Sdf.Reference(rel(path, it["asset"])))
-        sdf_xform_ops(prim, it.get("position"), it.get("angle", 0.0), it.get("scale", 1.0))
-        if it.get("variant"):
-            prim.variantSelections["variant"] = it["variant"]
-        if it.get("instanceable"):
-            prim.SetInfo("instanceable", True)
-        if it.get("meta"):
-            prim.customData = {META_KEY: _to_usd_dict(it["meta"])}
-    set_layer_meta(lay, meta)
+    lay.pseudoRoot.SetInfo("upAxis", "Z")
+    lay.pseudoRoot.SetInfo("metersPerUnit", 1.0)
+    tile_path = grid.tile_prim_path(tile)
+    proxy_path = Sdf.Path(f"{tile_path}/proxy")
+    tris = 0
+    with Sdf.ChangeBlock():
+        tiles.define_tile(lay, tile)
+        for name in dict.fromkeys(it["layer"] for it in items):
+            spec = tiles.define_layer_prim(lay, tile, name)
+            sdf_attr(spec, "purpose", Sdf.ValueTypeNames.Token, "render", uniform=True)
+            rel_ = Sdf.RelationshipSpec(spec, "proxyPrim")
+            rel_.targetPathList.explicitItems = [proxy_path]
+        for it in items:
+            prim = sdf_prim(lay, it["path"], "Xform")
+            prim.referenceList.Add(Sdf.Reference(rel(path, it["asset"])))
+            sdf_xform_ops(prim, it.get("position"), it.get("angle", 0.0), it.get("scale", 1.0))
+            if it.get("variant"):
+                prim.variantSelections["variant"] = it["variant"]
+            if it.get("instanceable"):
+                prim.SetInfo("instanceable", True)
+            if it.get("meta"):
+                prim.customData = {META_KEY: _to_usd_dict(it["meta"])}
+        if proxy is not None:
+            tris = proxymod.write_proxy(lay, tile_path, proxy)
+    set_layer_meta(lay, {**meta, "proxy_triangles": tris})
     lay.Save()
+    return tris
 
 
 def add_lights(stage: Usd.Stage, root="/World"):
@@ -259,7 +277,7 @@ def add_camera(stage: Usd.Stage, path: str, center, radius: float, elevation=50.
     el, az = math.radians(elevation), math.radians(azimuth)
     # camera looks down its -Z; rotate X by (90 - el) to tilt down, then Z by azimuth
     pos = Gf.Vec3d(center[0] + dist * math.cos(el) * math.sin(az),
-                   center[1] - dist * math.cos(el) * math.cos(az), dist * math.sin(el))
+                   center[1] - dist * math.cos(el) * math.cos(az), (center[2] if len(center) > 2 else 0.0) + dist * math.sin(el))
     xf = UsdGeom.Xformable(cam)
     xf.AddTranslateOp().Set(pos)
     xf.AddRotateZOp().Set(az * 180 / math.pi)
@@ -321,10 +339,12 @@ def _fit_radius(a: float, b: float, focal: float, aspect: float = 16 / 9) -> flo
     return 1.06 * max(b, a * math.sin(fov_v / 2) / math.sin(fov_h / 2))
 
 
-def add_cameras(stage: Usd.Stage, center, radius: float, focus=None, rect=None, street=None, cams=None):
+def add_cameras(stage: Usd.Stage, center, radius: float, focus=None, rect=None, street=None, cams=None, ground=None):
     """`iso`: 3/4 diorama view (50 deg down, long lens, from the south-west); `top`: map view.
     `cams` ({name: spec} from `cameras.plan_cameras`) replaces the framing of those and adds the beauty cameras."""
     UsdGeom.Scope.Define(stage, "/World/cameras")
+    g = ground or (lambda x, y: 0.0)  # terrain height under a point (local meters)
+    center = (center[0], center[1], g(center[0], center[1]))
     for name, spec in (cams or {}).items():
         add_camera_spec(stage, f"/World/cameras/{name}", spec)
     if cams and "iso" in cams:
@@ -339,14 +359,14 @@ def add_cameras(stage: Usd.Stage, center, radius: float, focus=None, rect=None, 
         add_camera(stage, "/World/cameras/iso", center, radius, elevation=48, azimuth=-12, focal=85)
         add_camera(stage, "/World/cameras/top", center, radius * 1.15, elevation=89.9, azimuth=0, aspect=16 / 9)
     if focus:  # `close`: ~100 m from the point of interest (churches/park), 35 deg down
-        add_camera(stage, "/World/cameras/close", (focus[0], focus[1], 0), 26.0, elevation=36, azimuth=-15, focal=50)
+        add_camera(stage, "/World/cameras/close", (focus[0], focus[1], g(focus[0], focus[1])), 26.0, elevation=36, azimuth=-15, focal=50)
     if street:  # `close_street`: eye level-ish view across a street with poles and wires: (x, y, azimuth)
-        add_camera(stage, "/World/cameras/close_street", (street[0], street[1], 3.0), 14.0, elevation=13,
+        add_camera(stage, "/World/cameras/close_street", (street[0], street[1], g(street[0], street[1])), 14.0, elevation=13,
                    azimuth=street[2], focal=40)
 
 
 def write_scene(path: str | Path, layer_paths: list[str], selection: str | Path, center, radius: float,
-                meta: dict, focus=None, rect=None, street=None, cams=None):
+                meta: dict, focus=None, rect=None, street=None, cams=None, ground=None):
     """Scene root: sublayers (generated layers, then the selection layer, which in turn sublayers
     osm.usda), cameras, lights. Only this root layer is strongest, so cameras etc. live here."""
     stage = new_stage(path)
@@ -355,26 +375,44 @@ def write_scene(path: str | Path, layer_paths: list[str], selection: str | Path,
     root = stage.GetRootLayer()
     for lp in [*layer_paths, selection]:  # first = strongest
         root.subLayerPaths.append(rel(path, lp))
-    add_cameras(stage, center, radius, focus, rect, street, cams)
+    add_cameras(stage, center, radius, focus, rect, street, cams, ground)
     add_lights(stage)
     add_backdrop(stage, center, radius, -8.0 - 0.02)
     set_layer_meta(stage, meta)
     root.Save()
 
 
-def triangle_counts(path: str | Path) -> dict:
-    """{layer: triangles} for a stage: only `default`-purpose meshes of active prims, instances
-    counted (the OSM `guide` and `guide` meshes are not geometry of the scene)."""
-    stage = Usd.Stage.Open(str(path))
+def _render_triangles(prim: Usd.Prim) -> int:
+    """Triangles of the render geometry (default or render purpose; not guide, not proxy) under `prim`."""
+    total = 0
+    for p in Usd.PrimRange(prim, Usd.TraverseInstanceProxies()):
+        if p.IsA(UsdGeom.Mesh) and UsdGeom.Imageable(p).ComputePurpose() in (UsdGeom.Tokens.default_, UsdGeom.Tokens.render):
+            fvc = UsdGeom.Mesh(p).GetFaceVertexCountsAttr().Get()
+            total += int((np.asarray(fvc) - 2).sum())
+    return total
+
+
+def triangle_counts(path: str | Path, stage: Usd.Stage | None = None) -> dict:
+    """{layer: triangles} for a stage, summed over all tiles: only render/default-purpose meshes of active prims,
+    instances counted (the OSM `guide` meshes and the tile `proxy` are not geometry of the scene)."""
+    stage = stage or Usd.Stage.Open(str(path))
     counts: dict[str, int] = {}
-    world = stage.GetPrimAtPath("/World")
-    for layer_prim in world.GetChildren():
-        if layer_prim.GetName() in ("cameras", "lights", "backdrop", "boundary"):
-            continue
-        total = 0
-        for p in Usd.PrimRange(layer_prim, Usd.TraverseInstanceProxies()):
-            if p.IsA(UsdGeom.Mesh) and UsdGeom.Imageable(p).ComputePurpose() == UsdGeom.Tokens.default_:
-                fvc = UsdGeom.Mesh(p).GetFaceVertexCountsAttr().Get()
-                total += int((np.asarray(fvc) - 2).sum())
-        counts[layer_prim.GetName()] = total
+    tiles_root = stage.GetPrimAtPath("/World/tiles")
+    for tile in (tiles_root.GetChildren() if tiles_root else []):
+        for layer_prim in tile.GetChildren():
+            if layer_prim.GetName() == "proxy":
+                continue
+            counts[layer_prim.GetName()] = counts.get(layer_prim.GetName(), 0) + _render_triangles(layer_prim)
     return counts
+
+
+def proxy_triangles(stage: Usd.Stage) -> int:
+    """Triangles of all the tile proxies."""
+    total = 0
+    tiles_root = stage.GetPrimAtPath("/World/tiles")
+    for tile in (tiles_root.GetChildren() if tiles_root else []):
+        px = tile.GetChild("proxy")
+        for p in (Usd.PrimRange(px) if px else []):
+            if p.IsA(UsdGeom.Mesh):
+                total += int((np.asarray(UsdGeom.Mesh(p).GetFaceVertexCountsAttr().Get()) - 2).sum())
+    return total

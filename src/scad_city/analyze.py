@@ -52,8 +52,22 @@ def _center(el, osm: OsmData):
     return sum(p["lat"] for p in pts) / len(pts), sum(p["lon"] for p in pts) / len(pts)
 
 
+def _area_m2(el: dict, osm: OsmData, proj) -> float:
+    """Polygon area in m2 of an area way or multipolygon relation (0 if it has none)."""
+    if geometry_kind(el) not in ("area", "relation"):
+        return 0.0
+    try:
+        g = osm.geometry(el, "polygon", proj)
+    except Exception:  # noqa: BLE001  broken rings
+        return 0.0
+    return g.area if g is not None else 0.0
+
+
 def analyze(data: dict, samples: int = 3) -> dict:
+    from . import grid
+
     osm = OsmData(data)
+    proj = grid.projection()
     types = registry.all_types()
     handled: dict[str, int] = {n: 0 for n in types}
     groups: dict[str, dict] = {}
@@ -67,8 +81,10 @@ def analyze(data: dict, samples: int = 3) -> dict:
                 break
         else:
             g = groups.setdefault(main_tag(tags), {"tag": main_tag(tags), "count": 0, "kinds": defaultdict(int),
-                                                    "samples": [], "lats": [], "lons": [], "other_keys": defaultdict(int)})
+                                                    "samples": [], "lats": [], "lons": [], "other_keys": defaultdict(int),
+                                                    "area_m2": 0.0})
             g["count"] += 1
+            g["area_m2"] += _area_m2(el, osm, proj)
             g["kinds"][geometry_kind(el)] += 1
             c = _center(el, osm)
             if c:
@@ -84,23 +100,27 @@ def analyze(data: dict, samples: int = 3) -> dict:
     for g in sorted(groups.values(), key=lambda g: (-g["count"], g["tag"])):
         la, lo = g.pop("lats"), g.pop("lons")
         g["kinds"] = dict(g["kinds"])
+        g["area_m2"] = round(g["area_m2"])
         g["other_keys"] = dict(sorted(g["other_keys"].items(), key=lambda kv: -kv[1])[:8])
         g["area"] = ({"lat": [round(min(la), 5), round(max(la), 5)], "lon": [round(min(lo), 5), round(max(lo), 5)],
                       "mean": [round(sum(la) / len(la), 5), round(sum(lo) / len(lo), 5)]} if la else None)
         unhandled.append(g)
     return {"bbox": osm.bbox, "elements": len(data["elements"]), "tagged": tagged,
             "handled": handled, "handled_total": sum(handled.values()),
-            "unhandled_total": sum(g["count"] for g in unhandled), "unhandled": unhandled}
+            "unhandled_total": sum(g["count"] for g in unhandled), "unhandled": unhandled,
+            "unhandled_by_area": sorted(((g["tag"], g["area_m2"]) for g in unhandled if g["area_m2"]), key=lambda t: -t[1])}
 
 
 def format_text(r: dict, top: int | None = None) -> str:
     out = [f"bbox {r['bbox']}: {r['elements']} elements, {r['tagged']} tagged; "
            f"{r['handled_total']} handled, {r['unhandled_total']} unhandled", "", "HANDLED (first matching type)"]
     out += [f"  {n:22} {c:6}" for n, c in r["handled"].items() if c]
+    out += ["", "UNHANDLED polygons ranked by area (km2)"]
+    out += [f"{a / 1e6:9.2f}  {t}" for t, a in r.get("unhandled_by_area", [])[:60]]
     out += ["", "UNHANDLED (main tag, count, geometry kinds)"]
     for g in r["unhandled"][:top]:
         kinds = " ".join(f"{k}:{v}" for k, v in g["kinds"].items())
-        out.append(f"{g['count']:6}  {g['tag']:42} {kinds}")
+        out.append(f"{g['count']:6}  {g['tag']:42} {kinds}" + (f"  {g['area_m2'] / 1e6:.2f} km2" if g.get("area_m2") else ""))
         extra = " ".join(f"{k}({v})" for k, v in g["other_keys"].items() if not g["tag"].startswith(k + "="))
         if extra:
             out.append(f"        also: {extra}")

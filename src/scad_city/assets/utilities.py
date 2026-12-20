@@ -15,6 +15,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from shapely.prepared import prep
 
+from .. import ground_ctx
 from ..mesh import LIT_COLOR, Model, Raw, _cross, _norm, _sub
 from ..palette import hex_color
 from ..util import make_rng
@@ -152,6 +153,8 @@ class PowerLine(AssetType):
     name = "power_line"
     layer = "utilities"
     kind = "aggregate"
+    drape = False  # wires hang between pole tops: heights come from the terrain at the poles
+    tile_clip = False  # a span joins two poles: never cut at a tile edge
     geometry = "line"
     variant_names = ["default"]
     variant_count = 1
@@ -221,10 +224,11 @@ class PowerLine(AssetType):
             la = math.radians(float(sp.get("angle_a", 0.0)))
             lb = math.radians(float(sp.get("angle_b", 0.0)))
             n = max(3, round(L / 6))
+            za, zb = float(ground_ctx.height(ax, ay)), float(ground_ctx.height(bx, by))  # poles stand on the terrain
             for k, (lat, dz) in enumerate(WIRES):
                 sag = (0.011 + 0.0008 * k) * L
-                pa = (ax + math.cos(la) * lat, ay + math.sin(la) * lat, POLE_H + dz)
-                pb = (bx + math.cos(lb) * lat, by + math.sin(lb) * lat, POLE_H + dz)
+                pa = (ax + math.cos(la) * lat, ay + math.sin(la) * lat, za + POLE_H + dz)
+                pb = (bx + math.cos(lb) * lat, by + math.sin(lb) * lat, zb + POLE_H + dz)
                 pts = []
                 for i in range(n + 1):
                     t = i / n
@@ -244,6 +248,8 @@ class ServiceDrop(AssetType):
     name = "service_drop"
     layer = "utilities"
     kind = "aggregate"
+    drape = False
+    tile_clip = False  # a span joins two poles: never cut at a tile edge
     geometry = "line"
     variant_names = ["default"]
     variant_count = 1
@@ -344,7 +350,8 @@ class ServiceDrop(AssetType):
             wz = float(sh["params"].get("wall_z", 8.5))
             ux, uy = (bx - ax) / L, (by - ay) / L
             ex, ey = bx - ux * 0.12, by - uy * 0.12  # the wire ends on the bracket, just off the wall
-            za, zb = POLE_H - 2.3, wz
+            ga, gb = float(ground_ctx.height(ax, ay)), float(ground_ctx.height(bx, by))
+            za, zb = ga + POLE_H - 2.3, gb + wz
             n = max(3, round(L / 5))
             sag = 0.018 * L
             pts = []
@@ -353,7 +360,7 @@ class ServiceDrop(AssetType):
                 pts.append((ax + (ex - ax) * t, ay + (ey - ay) * t, za + (zb - za) * t - 4 * sag * t * (1 - t)))
             _wire(raw, pts, r)
             m.box(hex_color(STEEL), min(bx, ex) - 0.06, max(bx, ex) + 0.06, min(by, ey) - 0.06, max(by, ey) + 0.06,
-                  wz - 0.06, wz + 0.06)
+                  gb + wz - 0.06, gb + wz + 0.06)
         return [Part(raw, hex_color(WIRE))] + m.parts()
 
     def sample(self, rng):
