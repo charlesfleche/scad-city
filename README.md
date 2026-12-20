@@ -86,6 +86,74 @@ When the sun is lower than 6 degrees, the windows of buildings and the street la
 
 ![A street at dusk: warm lit windows in brick triplexes under a pink sky](docs/images/dusk-lit-windows.png)
 
+## Montreal landmarks
+
+A few things are hand-made and placed by hand, to give the city some character. They are *not* generated from OSM: each is a
+small hand-modelled asset type (`src/scad_city/assets/landmarks.py`, build123d-free solids like the rest, simple and chunky),
+placed in one committed text layer, `scenes/placements.usda`, that is the strongest layer of every area (see
+[`docs/ADDING_AN_ASSET_TYPE.md`](docs/ADDING_AN_ASSET_TYPE.md)). Parts that glow at night are in the `lit` mesh, switched on by the sun animation.
+Every landmark has a close-up camera, `/World/cameras/lm_<name>`; the pictures are those cameras, rendered from the built scenes.
+
+| | |
+|---|---|
+| ![Farine Five Roses: the red letters on their steel frame on the Ogilvie grain elevator](docs/images/landmark-five-roses.png) | ![The Mont-Royal cross on the summit, with the giant gnome behind](docs/images/landmark-cross.png) |
+| **Farine Five Roses** (`landmark_five_roses`, area `oldport`): the 1948 sign on the Ogilvie elevator, Pointe-du-Moulin. Red letters (15 ft in real life) on a steel lattice, both faces, lit at night; a variant has the green FARINE of the 1960s. The OSM mill is raised to 26 m by an `over`. | **Mont-Royal cross** (`landmark_cross`, area `royal`): 31.4 m steel lattice at its OSM position (node 1330276952), on the terrain. Variants `day`, `lit_white`, `lit_purple` (158 LEDs in real life). |
+| ![The Cartier monument in Parc Jeanne-Mance: column, winged Fame, groups and lions](docs/images/landmark-cartier.png) | ![The Archambault Musique blade sign on the corner of Berri and Sainte-Catherine](docs/images/landmark-archambault.png) |
+| **George-Etienne Cartier monument** (`landmark_cartier`, area `parkave`): 30.8 m, G. W. Hill, 1919: stepped granite base, column, the winged Fame, Cartier, four groups, lions; verdigris bronze (variant `bronze`). | **Archambault Musique** (`landmark_archambault`, area `village`): the 12 m Art Deco blade sign of 1930, lyre on top, on the corner tower of Berri / Sainte-Catherine. |
+| ![The suspended pink balls over Sainte-Catherine Est](docs/images/landmark-rainbow-balls.png) | ![The six rainbow masts of Beaudry metro](docs/images/landmark-rainbow-masts.png) |
+| **"18 nuances de gai"** (`landmark_rainbow_balls`): the balls hung above the pedestrian Sainte-Catherine Est, Berri to Papineau (about 1 km, 170,000 balls in real life). 30 spans of 20 m placed along the real street by `place along`, one color band after the other. | **Beaudry metro masts** (`landmark_rainbow_masts`): the six rainbow-colored pillars on the station entrance. |
+| ![The Peck building / Ubisoft Montreal, red brick with the white UBISOFT roof sign](docs/images/landmark-peck.png) | ![The giant garden gnome on Mont-Royal](docs/images/landmark-gnome.png) |
+| **Peck building / Ubisoft** (`landmark_peck`, area `mileend`, 5505 boulevard Saint-Laurent): the 1904 clothing factory, five storeys of red brick with loft windows and the white UBISOFT sign. It takes the OSM footprint: an `over` swaps `city:asset` of the OSM prim. | **Giant garden gnome** (`garden_gnome`): the CC0 `third-party/garden_gnome_4k.obj` referenced *directly* from USD, 18 m tall, near the Kondiaronk belvedere. |
+
+The placement layer, trimmed:
+
+```usda
+over "World" { over "tiles" {
+    def Xform "t_em01_np00" ( kind = "assembly" ) {               # Mont-Royal tile
+        def Xform "landmarks" {
+            def Xform "mont_royal_cross" {                         # on the terrain, z is found at plan time
+                custom token city:asset = "landmark_cross"
+                custom string city:variant = "lit_white"
+                double3 xformOp:translate = (960.9, 449.1, 0)
+            }
+            def Xform "giant_gnome" {
+                custom token city:asset = "garden_gnome"
+                custom double city:angle = 120
+                custom double city:scale = 0.6
+                double3 xformOp:translate = (913.8, 6.1, 0)
+            }
+        }
+    }
+    over "t_em01_np02" { over "commercial" { over "way_233740289" {   # the OSM building 5505 Saint-Laurent...
+        custom token city:asset = "landmark_peck"                       # ...becomes the hero building
+    } } }
+} }
+```
+
+and the library of the gnome (`build/royal/assets/garden_gnome/garden_gnome.v0.usdc`): no conversion, USD reads the OBJ through its
+`usdObj` file-format plugin, and the layer only adds colors:
+
+```usda
+over "geo" ( references = @../../../../third-party/garden_gnome_4k.obj@</default_mesh_0> )
+{
+    color3f[] primvars:displayColor = [...] ( interpolation = "vertex" )   # red hat, white beard, blue coat
+    double xformOp:rotateZ = -90
+}
+```
+
+`usdrecord` / `usdview` need the plugin folder, `PXR_PLUGINPATH_NAME=$USD_ROOT/share/usd/examples/plugin/usdObj/resources`
+(`scad-city render` sets it from `usd_root`). The Python steps use the pip `usd-core`, which has no OBJ plugin: there the reference
+stays unresolved, with a warning, and plan / stats / cameras do not care. Credits: the gnome is by Bhargav Kubal,
+[Poly Haven](https://polyhaven.com/a/garden_gnome), CC0 (`third-party/README.md`). The landmarks are modelled from public descriptions
+([Wikipedia: Mount Royal Cross](https://en.wikipedia.org/wiki/Mount_Royal_Cross), [Cartier monument](https://en.wikipedia.org/wiki/George-%C3%89tienne_Cartier_Monument),
+[Peck Building](https://en.wikipedia.org/wiki/Peck_Building), the City of Montreal's
+[heritage signs](https://montreal.ca/articles/enseignes-dinteret-patrimonial-dans-ville-marie-7748), the 2011-2019 "Boules roses" installation, [Beaudry station](https://atlasobscura.com/places/beaudry-metro)); no photo or texture is used.
+
+```sh
+uv run python scripts/make_landmark_areas.py            # oldport, village, mileend, parkave from the island tiles
+uvx ninja -f village.ninja                              # any landmark area; the cross and gnome are in royal.ninja
+```
+
 ## How it works
 
 ```mermaid

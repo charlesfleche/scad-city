@@ -1,0 +1,918 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = "Manual placement layer (shared by every area): hand-placed landmarks and overs on the OSM prims they replace. Strongest layer of the scene; edit by hand or with `scad-city place`."
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "World" (
+    kind = "group"
+)
+{
+    def Xform "tiles" (
+        kind = "group"
+    )
+    {
+        def Xform "t_em01_np00" (
+            kind = "assembly"
+        )
+        {
+            double3 xformOp:translate = (-1000, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Xform "landmarks" (
+                kind = "group"
+            )
+            {
+                def Xform "mont_royal_cross" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.5088387
+                            double lon = -73.5879016
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom token city:asset = "landmark_cross"
+                    custom string city:variant = "lit_white"
+                    double3 xformOp:translate = (960.91, 449.084, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "giant_gnome" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.5049
+                            double lon = -73.5885
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 120
+                    custom token city:asset = "garden_gnome"
+                    custom double city:scale = 0.6
+                    double3 xformOp:translate = (914.276, 11.12, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+            }
+        }
+
+        def Xform "t_ep00_np01" (
+            kind = "assembly"
+        )
+        {
+            double3 xformOp:translate = (0, 1000, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Xform "landmarks" (
+                kind = "group"
+            )
+            {
+                def Xform "cartier_monument" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.51465
+                            double lon = -73.58475
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom token city:asset = "landmark_cartier"
+                    double3 xformOp:translate = (206.517, 95.272, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+            }
+        }
+
+        def Xform "t_ep02_nm02" (
+            kind = "assembly"
+        )
+        {
+            double3 xformOp:translate = (2000, -2000, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Xform "landmarks" (
+                kind = "group"
+            )
+            {
+                def Xform "farine_five_roses" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.4919666
+                            double lon = -73.550675
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom token city:asset = "landmark_five_roses"
+                    double3 xformOp:translate = (862.017, 572.989, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+            }
+
+            over "large"
+            {
+                over "way_1391560364"
+                {
+                    custom int city:height = 26
+                }
+            }
+        }
+
+        def Xform "t_ep02_np01" (
+            kind = "assembly"
+        )
+        {
+            double3 xformOp:translate = (2000, 1000, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Xform "landmarks" (
+                kind = "group"
+            )
+            {
+                def Xform "village_balls_00" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.51798869011081
+                            double lon = -73.55660007117949
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.2
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "pink"
+                    double3 xformOp:translate = (400.27, 466.517, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_01" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.51814009453845
+                            double lon = -73.55646086710864
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.2
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "pink"
+                    double3 xformOp:translate = (411.118, 483.353, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_02" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.518291498966086
+                            double lon = -73.55632166303778
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.2
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "pink"
+                    double3 xformOp:translate = (421.966, 500.188, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_03" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.51844385535982
+                            double lon = -73.55618468364587
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 326.6
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "pink"
+                    double3 xformOp:translate = (432.641, 517.13, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_04" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.51859422099169
+                            double lon = -73.55604320582674
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 326.6
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "red"
+                    double3 xformOp:translate = (443.667, 533.85, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_05" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.518744586623555
+                            double lon = -73.55590172800761
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 326.6
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "red"
+                    double3 xformOp:translate = (454.692, 550.569, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_06" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.51889628243127
+                            double lon = -73.55576318336234
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.5
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "red"
+                    double3 xformOp:translate = (465.489, 567.437, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_07" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.519048114802835
+                            double lon = -73.55562493148493
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.5
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "red"
+                    double3 xformOp:translate = (476.263, 584.32, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_08" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.5191999471744
+                            double lon = -73.55548667960751
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.5
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "orange"
+                    double3 xformOp:translate = (487.038, 601.203, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_09" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.519352393662544
+                            double lon = -73.5553498191721
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.6
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "orange"
+                    double3 xformOp:translate = (497.703, 618.155, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_10" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.519504524374284
+                            double lon = -73.55521223661583
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.6
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "orange"
+                    double3 xformOp:translate = (508.425, 635.071, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_11" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.51965665508602
+                            double lon = -73.55507465405957
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.6
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "orange"
+                    double3 xformOp:translate = (519.147, 651.987, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_12" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.51980878579776
+                            double lon = -73.5549370715033
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.6
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "yellow"
+                    double3 xformOp:translate = (529.869, 668.903, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_13" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.51996074871855
+                            double lon = -73.55479911646826
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 326.8
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "yellow"
+                    double3 xformOp:translate = (540.62, 685.801, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_14" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.52011108393701
+                            double lon = -73.55465757350889
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 326.6
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "yellow"
+                    double3 xformOp:translate = (551.651, 702.517, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_15" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.5202613745797
+                            double lon = -73.55451593356393
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 326.6
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "green"
+                    double3 xformOp:translate = (562.689, 719.229, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_16" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.52041166522238
+                            double lon = -73.55437429361896
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 326.6
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "green"
+                    double3 xformOp:translate = (573.727, 735.94, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_17" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.520562214251306
+                            double lon = -73.55423322270828
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.3
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "green"
+                    double3 xformOp:translate = (584.721, 752.681, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_18" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.52071373716232
+                            double lon = -73.55409428134676
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.3
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "green"
+                    double3 xformOp:translate = (595.549, 769.529, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_19" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.520864890050284
+                            double lon = -73.5539545312724
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 326.5
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "blue"
+                    double3 xformOp:translate = (606.439, 786.337, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_20" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.52101500116951
+                            double lon = -73.55381250427891
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 326.5
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "blue"
+                    double3 xformOp:translate = (617.508, 803.028, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_21" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.521166465645685
+                            double lon = -73.5536735128712
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 328.1
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "blue"
+                    double3 xformOp:translate = (628.339, 819.87, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_22" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.521318103419006
+                            double lon = -73.55353483418082
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.3
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "blue"
+                    double3 xformOp:translate = (639.147, 836.732, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_23" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.521469642944375
+                            double lon = -73.55339592971319
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.3
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "violet"
+                    double3 xformOp:translate = (649.972, 853.582, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_24" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.521621182469744
+                            double lon = -73.55325702524554
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.3
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "violet"
+                    double3 xformOp:translate = (660.797, 870.433, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_25" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.52177272199511
+                            double lon = -73.55311812077791
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 327.3
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "violet"
+                    double3 xformOp:translate = (671.622, 887.283, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_26" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.521924027189705
+                            double lon = -73.55297872123545
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 326.7
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "violet"
+                    double3 xformOp:translate = (682.485, 904.108, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_27" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.52207449847847
+                            double lon = -73.55283747229879
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 326.7
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "stripes"
+                    double3 xformOp:translate = (693.493, 920.839, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_28" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.52222496976724
+                            double lon = -73.55269622336212
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 326.7
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "stripes"
+                    double3 xformOp:translate = (704.501, 937.571, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "village_balls_29" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.522375441056
+                            double lon = -73.55255497442546
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 326.7
+                    custom token city:asset = "landmark_rainbow_balls"
+                    custom string city:variant = "stripes"
+                    double3 xformOp:translate = (715.508, 954.303, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "beaudry_masts" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.5189666
+                            double lon = -73.5558727
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 55
+                    custom token city:asset = "landmark_rainbow_masts"
+                    double3 xformOp:translate = (456.955, 575.256, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+
+                def Xform "archambault_sign" (
+                    customData = {
+                        dictionary scad_city = {
+                            double lat = 45.51471051040825
+                            double lon = -73.55948428589923
+                        }
+                    }
+                    kind = "component"
+                )
+                {
+                    custom double city:angle = 102
+                    custom token city:asset = "landmark_archambault"
+                    double3 xformOp:translate = (175.5, 102, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def Sphere "guide"
+                    {
+                        uniform token purpose = "guide"
+                        double radius = 2
+                    }
+                }
+            }
+
+            over "commercial"
+            {
+                over "way_341124521"
+                {
+                    custom int city:height = 30
+                }
+            }
+        }
+
+        over "t_em01_np02"
+        {
+            over "commercial"
+            {
+                over "way_233740289"
+                {
+                    custom token city:asset = "landmark_peck"
+                }
+            }
+        }
+    }
+}
+

@@ -19,7 +19,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import nearest_points, unary_union
 
-from . import grid, ground_ctx, guide, proxy, registry, terrain as terrain_mod, usdio
+from . import grid, ground_ctx, guide, placements as placements_mod, proxy, registry, terrain as terrain_mod, usdio
 from .assets.base import Shape
 from .assets.ground import CANAL_BED, GREEN, LANDUSE_COLORS
 from .geo import Projection
@@ -336,16 +336,32 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     lib_outs: dict[str, str] = {}  # instanced type -> its shared library (usda), a dependency of tiles that use it
     tile_libs: dict[str, set[str]] = {t: set() for t in tile_pieces}
     counts = {}
+    lm_cams: dict[str, dict] = {}  # close-up camera per landmark (`view` of the type), see landmark_camera
+
+    def landmark_camera(t, ident: str, x: float, y: float, z: float, heading: float = 0.0):
+        """Camera `lm_<name>` in front of a landmark (front = +Y turned by its heading): view = (distance, elevation deg, target height, focal)."""
+        if getattr(t, "view_one", False) and any(c.get("type") == t.name for c in lm_cams.values()):
+            return  # a repeated asset (the 30 spans of rainbow balls): one camera is enough
+        dist, el, tz, focal = t.view
+        h = math.radians(heading + getattr(t, "view_az", 0.0))
+        fx, fy = -math.sin(h), math.cos(h)
+        eye = [x + fx * dist * math.cos(math.radians(el)), y + fy * dist * math.cos(math.radians(el)), z + tz + dist * math.sin(math.radians(el))]
+        lm_cams["lm_" + slug(ident.rsplit("/", 1)[-1])] = {"eye": [_r(v) for v in eye], "target": [_r(x), _r(y), _r(z + tz)],
+                                                           "focal": float(focal), "near": 1.0, "far": 40000.0, "type": t.name}
 
     def tile_of_shape(s: Shape) -> str | None:
         t = grid.tile_in_path(s.prim)
         if t not in tile_pieces:
+            if getattr(types.get(s.asset), "unique", False):
+                return None  # a landmark of the shared placement layer in a tile this area does not build
             print(f"warning: {s.prim} is not under a tile of the area, ignored")
             return None
         return t
 
     for name, t in types.items():
         shapes = culled[name]
+        if getattr(t, "unique", False):  # landmarks of the shared placement layer: only the ones inside this area
+            shapes = [s for s in shapes if grid.tile_in_path(s.prim) in tile_pieces and cull.buffer(20).contains(Point(*s.rings[0][0]))]
         counts[name] = len(shapes)
         deps = " ".join(registry.source_files(t))
         tdir = build / "assets" / name
@@ -434,7 +450,7 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                         landmark_camera(t, s.prim, *s.rings[0][0], gz, float(p.get("angle", 0.0)))
                     tb[tile]["items"].append({
                         "layer": t.layer, "path": f"{s.prim}/render", "asset": str(tdir / f"{name}.usda"),
-                        "variant": vnames[vi], "position": [_r(s.rings[0][0][0] - ox), _r(s.rings[0][0][1] - oy), _r(gz)],
+                        "variant": vnames[vi], "position": [0.0, 0.0, _r(gz)],  # x, y come from the placement prim's own translate
                         "angle": float(p.get("angle", 0.0)), "scale": float(p.get("scale", 1.0)), "type": name,
                         "meta": {"id": s.id, "variant_index": vi}})
                     continue
@@ -511,6 +527,8 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                                 if k in fr:
                                     fr[k] = [_r(fr[k][0] - c.x), _r(fr[k][1] - c.y)]
                             params.update(fr)
+                    if getattr(t, "view", None):  # a hero building (landmark_peck): its own close-up camera
+                        landmark_camera(t, s.prim, c.x, c.y, z1, 0.0)
                     spec = {"type": name, "key": key, "kind": t.kind, "seed": seed, "tile": tile,
                             "variants": t.variant_count, "params": params, "origin": [_r(c.x), _r(c.y)]}
                     if z1 - z0 > 0.3:  # a plinth reaches the lowest point of the outline
@@ -519,7 +537,7 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                     write_json_if_changed(sp, spec)
                     batches[(tile, int(short_hash(key, 6), 16) % nbatch)].append((str(sp), key, t.variant_count))
                     tb[tile]["items"].append({
-                        "layer": t.layer, "path": f"{s.prim}/render", "asset": str(tdir / tile / f"{key}.usda"),
+                        "layer": s.prim.split("/")[-2], "path": f"{s.prim}/render", "asset": str(tdir / tile / f"{key}.usda"),
                         "variant": vnames[vi], "position": [_r(c.x - ox), _r(c.y - oy), _r(z1 + (ground_ctx.LIFT if terr is not None else 0.0))],
                         "type": name, "meta": {"id": s.id, "osm_params": s.params, "variant_index": vi}})
             # one ninja edge per batch: python + build123d start-up dominates small assets
@@ -578,11 +596,13 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     wpolys = [Polygon(g.rings[0], g.rings[1:]).buffer(0) for g in culled.get("water", []) if g.kind == "polygon"]
     cameras = plan_cameras(ext_poly, sorted(blds, key=lambda b: b["id"]),
                            [w for w in wpolys if w.geom_type == "Polygon" and not w.is_empty], terrain=terr)
+    cameras.update({k: {a: b for a, b in v.items() if a != "type"} for k, v in lm_cams.items()})
     sj = build / "params" / "scene.json"
     write_json_if_changed(sj, {"area": area, "seed": seed, "center": [_r(v) for v in center],
                                "radius": _r(radius), "rect": rect, "focus": focus, "cameras": cameras,
                                "tiles": list(tile_pieces), "selection": str(scene_path),
-                               "terrain": str(tfile) if terr is not None else None})
+                               "terrain": str(tfile) if terr is not None else None,
+                               "placements": str(_pl) if (_pl := placements_mod.path_for(scene_path)).exists() else None})
     scene = build / "scene" / "scene.usda"
     asset_deps = " ".join(f"assets_{n}" for n in phonies)
     # the scene and its renders also depend on the selection layer and the OSM layer files

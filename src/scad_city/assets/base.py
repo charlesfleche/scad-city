@@ -91,6 +91,7 @@ class AssetType:
     drape: bool = True  # aggregates: the built mesh follows the terrain (False: the type places its own z, e.g. wires)
     drape_lift: float = 0.08  # m above the terrain surface when draped (the ground itself: 0)
     tile_clip: bool = True  # aggregates: shapes are clipped to each tile (False: kept whole in the tile that owns them, e.g. wires)
+    unique: bool = False  # instanced: a hand-placed landmark (one `render` prim per placement, see placements.py), not a PointInstancer
     on_water: bool = False  # True: instanced props that float (boats, ducks); `plan` drops them when not inside an active water polygon
     sample_scale: float = 1.0  # size of the sample footprints used by contact sheets
     tolerance: float = 0.12  # tessellation tolerance (m) and angular tolerance (rad)

@@ -270,7 +270,7 @@ def scene(scene_json, layers, output):
         ground = lambda x, y: float(terr.height(x, y))
     usdio.write_scene(output, list(layers), m["selection"], m["center"], m["radius"] * 0.5,
                       {"command": argv(), "area": m["area"], "seed": m["seed"]}, focus=m.get("focus"), rect=m.get("rect"), cams=m.get("cameras"),
-                      ground=ground,
+                      ground=ground, placements=m.get("placements"),
                       street=_street_focus(m["selection"]) or (m["center"][0], m["center"][1], 0.0))
 
 
@@ -504,3 +504,79 @@ def dem(bbox, step, force):
 
 if __name__ == "__main__":
     main()
+
+
+# ---- manual placements (scenes/placements.usda) ----------------------------------------
+@main.group("place", invoke_without_command=True)
+@click.pass_context
+@click.option("--list", "list_", is_flag=True, help="List the hand-placed objects")
+def place_group(ctx, list_):
+    """Hand-placed objects: `place add TYPE --name N --lat --lon`, `place over`, `place along`, `place --list`."""
+    if list_:
+        from . import placements
+
+        for p in placements.list_placements():
+            click.echo(f"{p['prim']}  {p['asset']}  variant={p['variant']} heading={p['angle']} scale={p['scale']}  lat/lon={p['lat']},{p['lon']}")
+    elif ctx.invoked_subcommand is None:
+        click.echo(ctx.get_help())
+
+
+@place_group.command("add")
+@click.argument("asset")
+@click.option("--name", required=True, help="Prim name under /World/tiles/<tile>/landmarks/")
+@click.option("--lat", required=True, type=float)
+@click.option("--lon", required=True, type=float)
+@click.option("--heading", default=0.0, type=float, help="Degrees around Z; the front of the asset looks to +Y")
+@click.option("--scale", default=1.0, type=float)
+@click.option("--variant", default=None, help="Variant name")
+@click.option("--z", default=None, type=float, help="Absolute height (default: on the terrain at plan time)")
+@click.option("--file", "file_", default="scenes/placements.usda", show_default=True)
+def place_add(asset, name, lat, lon, heading, scale, variant, z, file_):
+    """Place a registered asset type (or third-party asset type) at a lat/lon, in the tile that holds it."""
+    from . import placements
+
+    p = placements.place(asset, name, lat, lon, heading, scale, variant, z, path=file_)
+    click.echo(p)
+
+
+@place_group.command("over")
+@click.argument("prim")
+@click.option("--area", default=None, help="Area whose OSM layer holds the prim (needed for a short name like way_123)")
+@click.option("--asset", default=None, help="Swap city:asset to another type (a hero building)")
+@click.option("--deactivate", is_flag=True)
+@click.option("--set", "set_", multiple=True, help="param=value (city:<param>)")
+@click.option("--file", "file_", default="scenes/placements.usda", show_default=True)
+def place_over(prim, area, asset, deactivate, set_, file_):
+    """Override an OSM prim in the placement layer: swap its type, deactivate it, change params."""
+    from . import placements
+
+    path = placements.find_osm_prim(area, prim) if area else prim
+    params = {}
+    for kv in set_:
+        k, _, v = kv.partition("=")
+        try:
+            params[k] = float(v) if "." in v else int(v)
+        except ValueError:
+            params[k] = v
+    placements.override(path, asset=asset, active=False if deactivate else None, params=params, path=file_)
+    click.echo(path)
+
+
+@place_group.command("along")
+@click.argument("asset")
+@click.option("--name", required=True, help="Name prefix: <name>_00, <name>_01...")
+@click.option("--street", required=True, help="OSM street name, e.g. 'Rue Sainte-Catherine Est'")
+@click.option("--start", required=True, help="lat,lon")
+@click.option("--end", required=True, help="lat,lon")
+@click.option("--spacing", default=20.0, type=float)
+@click.option("--variants", default="", help="Comma-separated variant names, cycled from start to end")
+@click.option("--file", "file_", default="scenes/placements.usda", show_default=True)
+def place_along_cmd(asset, name, street, start, end, spacing, variants, file_):
+    """Repeat an asset along a street, headed along it (the suspended balls of the Gay Village)."""
+    from . import placements
+
+    a = tuple(float(v) for v in start.split(","))
+    b = tuple(float(v) for v in end.split(","))
+    names = placements.place_along(asset, name, None, street, a, b, spacing,
+                                   [v for v in variants.split(",") if v] or None, path=file_)
+    click.echo(f"{len(names)} placed")

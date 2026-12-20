@@ -57,7 +57,8 @@ class Bench(AssetType):
                 continue
             rng = make_rng(seed, "bench", g.id)
             for i in range(1 + int(poly.area // 3000)):
-                p = poly.buffer(-4).representative_point() if i == 0 else poly.representative_point()
+                inner = poly.buffer(-4)
+                p = (inner if i == 0 and not inner.is_empty else poly).representative_point()  # thin parks: no inner ring
                 out.append(Shape("point", [[(p.x, p.y)]], {"angle": round(rng.uniform(0, 360), 0)},
                                  f"gen/bench/{g.id}/{i}", self.name))
         return out

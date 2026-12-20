@@ -60,6 +60,9 @@ def plinth_parts(footprint, depth: float) -> list[Part]:
 def build_asset(spec: dict, out: str | Path, command: list[str]):
     """Write `<out>.usda` + one `.vN.usdc` per variant."""
     t = registry.get(spec["type"])
+    if hasattr(t, "write_library"):  # third-party file formats: the type writes its own library (no tessellation)
+        t.write_library(out, spec, command)
+        return []
     meshes = [build_mesh(t, spec, v) for v in range(spec["variants"])]
     brief = {k: v for k, v in spec.get("params", {}).items() if k not in ("footprint",)}
     meta = {"command": command, "type": t.name, "key": spec["key"], "seed": spec["seed"],

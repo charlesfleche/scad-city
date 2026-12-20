@@ -1,0 +1,3 @@
+# `uvx ninja -f village.ninja` builds the village landmark area into build/village/.
+area = village
+include area.ninja

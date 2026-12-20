@@ -35,6 +35,10 @@ def _clean_env(root: Path | None) -> dict:
         env["PATH"] = f"{root / 'bin'}{os.pathsep}{env['PATH']}"
         env["PYTHONPATH"] = os.pathsep.join(str(p) for p in sp)
         env["LD_LIBRARY_PATH"] = str(root / "lib")
+        # file-format plugin of the USD build that reads the third-party .obj garden gnome (no conversion): `usdObj` example
+        plugin = root / "share" / "usd" / "examples" / "plugin" / "usdObj" / "resources"
+        if plugin.exists():
+            env["PXR_PLUGINPATH_NAME"] = os.pathsep.join(p for p in (str(plugin), env.get("PXR_PLUGINPATH_NAME", "")) if p)
     return env
 
 

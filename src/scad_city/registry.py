@@ -101,6 +101,15 @@ BUILTIN = [
     ("garden", "Clothesline"),
     ("garden", "PatioSet"),
     ("garden", "GardenArbor"),
+    # hand-placed Montreal landmarks (assets/landmarks.py): never matched from OSM, placed by scenes/placements.usda
+    ("landmarks", "FiveRoses"),
+    ("landmarks", "MontRoyalCross"),
+    ("landmarks", "CartierMonument"),
+    ("landmarks", "ArchambaultSign"),
+    ("landmarks", "RainbowBalls"),
+    ("landmarks", "RainbowMasts"),
+    ("landmarks", "PeckBuilding"),
+    ("landmarks", "GardenGnome"),
 ]
 
 _cache: dict[str, AssetType] | None = None

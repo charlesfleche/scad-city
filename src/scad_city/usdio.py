@@ -141,15 +141,24 @@ LIT_EMISSIVE = (1.0, 0.75, 0.35)
 
 
 def define_lit_windows(stage: Usd.Stage, mesh: Mesh):
-    """`/geo/lit_windows`: emissive warm panes, invisible by default (scene.usda looks as without them);
-    the sun animation (sun.py) switches `visibility` on at dusk and dawn."""
-    m = define_mesh(stage, "/geo/lit_windows", mesh)
+    """`/geo/lit_windows`: emissive panes (their vertex color, warm for windows and lamps, red for a sign, purple for the
+    Mont-Royal cross...), invisible by default (scene.usda looks as without them); the sun animation (sun.py)
+    switches `visibility` on at dusk and dawn."""
+    import dataclasses
+
+    lit = dataclasses.replace(mesh, colors=np.power(mesh.colors, 1 / 2.2))  # define_mesh stores color ** 2.2: emissive reads it back as is
+    m = define_mesh(stage, "/geo/lit_windows", lit)
     m.CreateVisibilityAttr(UsdGeom.Tokens.invisible)
     mat = UsdShade.Material.Define(stage, "/geo/lit_window_mat")
     sh = UsdShade.Shader.Define(stage, "/geo/lit_window_mat/surface")
     sh.CreateIdAttr("UsdPreviewSurface")
-    sh.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(*LIT_EMISSIVE))
-    sh.CreateInput("emissiveColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(*LIT_EMISSIVE))
+    rd = UsdShade.Shader.Define(stage, "/geo/lit_window_mat/color")  # the displayColor primvar drives the emission
+    rd.CreateIdAttr("UsdPrimvarReader_float3")
+    rd.CreateInput("varname", Sdf.ValueTypeNames.String).Set("displayColor")
+    rd.CreateInput("fallback", Sdf.ValueTypeNames.Float3).Set(Gf.Vec3f(*LIT_EMISSIVE))
+    rd_out = rd.CreateOutput("result", Sdf.ValueTypeNames.Float3)
+    sh.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(rd_out)
+    sh.CreateInput("emissiveColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(rd_out)
     sh.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(1.0)
     mat.CreateSurfaceOutput().ConnectToSource(sh.ConnectableAPI(), "surface")
     UsdShade.MaterialBindingAPI.Apply(m.GetPrim()).Bind(mat)
@@ -421,14 +430,14 @@ def add_cameras(stage: Usd.Stage, center, radius: float, focus=None, rect=None, 
 
 
 def write_scene(path: str | Path, layer_paths: list[str], selection: str | Path, center, radius: float,
-                meta: dict, focus=None, rect=None, street=None, cams=None, ground=None):
+                meta: dict, focus=None, rect=None, street=None, cams=None, ground=None, placements=None):
     """Scene root: sublayers (generated layers, then the selection layer, which in turn sublayers
     osm.usda), cameras, lights. Only this root layer is strongest, so cameras etc. live here."""
     stage = new_stage(path)
     world = UsdGeom.Xform.Define(stage, "/World")
     stage.SetDefaultPrim(world.GetPrim())
     root = stage.GetRootLayer()
-    for lp in [*layer_paths, selection]:  # first = strongest
+    for lp in [*([placements] if placements else []), *layer_paths, selection]:  # first = strongest
         root.subLayerPaths.append(rel(path, lp))
     add_cameras(stage, center, radius, focus, rect, street, cams, ground)
     add_lights(stage)

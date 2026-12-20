@@ -1,0 +1,3 @@
+# `uvx ninja -f parkave.ninja` builds the Parc Jeanne-Mance / Cartier monument landmark area into build/parkave/.
+area = parkave
+include area.ninja

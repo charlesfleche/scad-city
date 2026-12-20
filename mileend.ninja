@@ -1,0 +1,3 @@
+# `uvx ninja -f mileend.ninja` builds the mileend landmark area into build/mileend/.
+area = mileend
+include area.ninja
