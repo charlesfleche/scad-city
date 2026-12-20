@@ -1,0 +1,8 @@
+/build/
+/.venv/
+__pycache__/
+*.egg-info/
+.ninja_log
+.ninja_deps
+.scad-city.local.toml
+dist/
