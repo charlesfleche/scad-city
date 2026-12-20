@@ -139,6 +139,8 @@ def _inside(shape, region: Polygon, prepared=None, grown=None) -> bool:
     line = LineString(shape.rings[0])
     if shape.asset == "power_line":  # a span is kept only when both of its poles are
         return prepared.contains(line)
+    if shape.asset == "service_drop":  # pole end and house end (house kept within the footprint tolerance)
+        return grown.contains(line)
     return prepared.intersects(line)
 
 
@@ -328,7 +330,8 @@ def write_view(out: Path, selection: Path, margin: float = 1.25):
     base, meta = _osm_layer(sel)
     off = [s.path for r in sel.rootPrims for s in [r, *_iter_specs(r)]
            if "active" in s.ListInfoKeys() and s.active is False
-           and base.GetAttributeAtPath(s.path.AppendProperty("city:asset"))]
+           and (base.GetAttributeAtPath(s.path.AppendProperty("city:asset"))
+                or sel.GetAttributeAtPath(s.path.AppendProperty("city:asset")))]  # OSM prims or hand-added ones
     stage = u.new_stage(out)
     stage.SetEditTarget(stage.GetRootLayer())
     ring = None

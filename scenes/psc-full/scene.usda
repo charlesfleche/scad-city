@@ -844473,6 +844473,33 @@ over "World"
         )
         {
         }
+
+        over "gen_service_drop_9b832bd4" (
+            active = false
+            customData = {
+                string selectedBy = "keep-polygon"
+            }
+        )
+        {
+        }
+
+        over "gen_service_drop_943bdb65" (
+            active = false
+            customData = {
+                string selectedBy = "keep-polygon"
+            }
+        )
+        {
+        }
+
+        over "gen_service_drop_f7c93d09" (
+            active = false
+            customData = {
+                string selectedBy = "keep-polygon"
+            }
+        )
+        {
+        }
     }
 
     over "hv_lines"

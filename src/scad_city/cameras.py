@@ -122,6 +122,8 @@ def plan_cameras(boundary: Polygon, blds: list[dict], water: list[Polygon]) -> d
     cams = {}
     bpoly = boundary.convex_hull if not boundary.is_valid else boundary
     mrr = bpoly.minimum_rotated_rectangle
+    if mrr.geom_type != "Polygon":  # degenerate boundary (point / collinear): no cameras
+        return {}
     m = list(mrr.exterior.coords)
     s1, s2 = math.dist(m[0], m[1]), math.dist(m[1], m[2])
     elongated = max(s1, s2) > 1.3 * min(s1, s2)
@@ -297,17 +299,19 @@ def _block(bpoly, blds, tree):
     x0, y0, x1, y1 = bpoly.bounds
     from shapely.geometry import box
     best, best_s = None, 0.0
+    rtree = STRtree([b["poly"] for b in res])
     for gx in np.arange(x0, x1, step):
         for gy in np.arange(y0, y1, step):
             win = box(gx, gy, gx + W, gy + W)
             if not bpoly.contains(win.centroid):
                 continue
-            s = sum(b["poly"].intersection(win).area for b in res if b["poly"].intersects(win))
+            hits = sorted(rtree.query(win, predicate="intersects"))  # original order: identical float sums
+            s = sum(res[i]["poly"].intersection(win).area for i in hits)
             if s > best_s + 1e-6:
                 best, best_s = win, s
     if best is None:
         return {}
-    ins = [b for b in res if b["poly"].intersects(best)]
+    ins = [res[i] for i in sorted(rtree.query(best, predicate="intersects"))]
     # dominant street-grid direction: area-weighted mean of the footprints' long-axis angles (mod 90)
     sx = sum(b["poly"].area * math.cos(math.radians(4 * _angle_axis(b["poly"]))) for b in ins)
     sy = sum(b["poly"].area * math.sin(math.radians(4 * _angle_axis(b["poly"]))) for b in ins)

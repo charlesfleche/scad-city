@@ -190,3 +190,20 @@ def test_boats_and_ducks_float_in_a_canal_and_survive_drop_in_water():
     by["tree"] = [Shape("point", [[(100, 20)]], {}, "node/9", "tree")]
     assert drop_in_water(by, registry.all_types()) == 1
     assert by["boat"] == boats and by["duck"] == ducks
+
+
+def test_drop_in_water_guards_and_on_water_outside_water():
+    from scad_city.plan import drop_in_water
+
+    types = registry.all_types()
+    pond = Shape("polygon", [[(0, 0), (50, 0), (50, 50), (0, 50)]], {}, "way/1", "water")
+    road = Shape("polyline", [[(-20, 0), (70, 0)]], {"highway": "residential", "width": None}, "way/2", "road")  # width None
+    pt = lambda x, y, a, i: Shape("point", [[(x, y)]], {}, i, a)
+    by = {n: [] for n in types}
+    by["water"], by["road"] = [pond], [road]
+    by["tree"] = [pt(25, 25, "tree", "t1"), pt(100, 100, "tree", "t2")]
+    by["boat"] = [pt(25, 25, "boat", "b1"), pt(100, 100, "boat", "b2")]  # b2 is on land
+    assert drop_in_water(by, types) == 2
+    assert [s.id for s in by["tree"]] == ["t2"] and [s.id for s in by["boat"]] == ["b1"]
+    by["water"] = []  # canal deactivated: floating props would sit on land
+    assert drop_in_water(by, types) == 1 and by["boat"] == []

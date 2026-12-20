@@ -6,8 +6,10 @@ import math
 from collections import defaultdict
 from pathlib import Path
 
+import numpy as np
+import shapely
 from shapely.affinity import translate
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import nearest_points, unary_union
 
@@ -57,23 +59,30 @@ def clip_aggregate(shapes: list[Shape], cull) -> list[Shape]:
 
 def drop_in_water(culled: dict[str, list[Shape]], types) -> int:
     """Point props (instanced types: trees, cars, people, lamps, OSM nodes...) standing in an active water
-    polygon are not built, unless they lie on an active road/path (a bridge deck) or their type declares `on_water` (boats, ducks). Done at plan time so
-    it covers generated and OSM-tagged points alike and follows the selection. Returns how many were dropped."""
+    polygon are not built, unless they lie on an active road/path (a bridge deck). Types declaring `on_water`
+    (boats, ducks) are the opposite: dropped when NOT inside active water. Done at plan time so it covers
+    generated and OSM-tagged points alike and follows the selection. Returns how many were dropped."""
     wpolys = [Polygon(g.rings[0], g.rings[1:]).buffer(0) for g in culled.get("water", []) if g.kind == "polygon"]
-    if not wpolys:
-        return 0
-    water = unary_union(wpolys)
-    corridor = unary_union([LineString(r.rings[0]).buffer(float(r.params.get("width", 7)) / 2 + 2.4)
+    water = unary_union(wpolys) if wpolys else Polygon()
+    corridor = unary_union([LineString(r.rings[0]).buffer(float(r.params.get("width") or 7) / 2 + 2.4)
                             for r in culled.get("road", []) if r.kind == "polyline" and len(r.rings[0]) > 1] or [Polygon()])
     dropped = 0
     for name, t in types.items():
-        if t.kind != "instanced" or t.on_water:
+        if t.kind != "instanced" or not culled.get(name):
             continue
-        keep = [s for s in culled.get(name, [])
-                if s.kind != "point" or not water.contains(Point(*s.rings[0][0]))
-                or corridor.contains(Point(*s.rings[0][0]))]
-        dropped += len(culled.get(name, [])) - len(keep)
-        culled[name] = keep
+        shapes = culled[name]
+        pts = [i for i, s in enumerate(shapes) if s.kind == "point"]
+        xs = np.array([shapes[i].rings[0][0][0] for i in pts], dtype=float)
+        ys = np.array([shapes[i].rings[0][0][1] for i in pts], dtype=float)
+        in_water = shapely.contains_xy(water, xs, ys) if len(pts) and not water.is_empty else np.zeros(len(pts), bool)
+        if t.on_water:
+            gone = {i for i, w in zip(pts, in_water) if not w}
+        else:
+            on_deck = shapely.contains_xy(corridor, xs, ys) if len(pts) and not corridor.is_empty else np.zeros(len(pts), bool)
+            gone = {i for i, w, d in zip(pts, in_water, on_deck) if w and not d}
+        if gone:
+            culled[name] = [s for i, s in enumerate(shapes) if i not in gone]
+            dropped += len(gone)
     return dropped
 
 
@@ -179,11 +188,14 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     center = [(x0 + x1) / 2, (y0 + y1) / 2]
     radius = math.hypot(x1 - x0, y1 - y0) / 2
     # oriented bounding rectangle -> (half long side, half short side, long axis angle in deg [0,180))
-    mrr = list(ext_poly.minimum_rotated_rectangle.exterior.coords)
+    mrr_poly = ext_poly.minimum_rotated_rectangle
+    if mrr_poly.geom_type != "Polygon":  # degenerate boundary (point / collinear): fall back to the bbox
+        mrr_poly = box(x0, y0, x1, y1)
+    mrr = list(mrr_poly.exterior.coords)
     e = sorted([(math.dist(mrr[i], mrr[i + 1]), mrr[i], mrr[i + 1]) for i in range(2)], reverse=True)
     ang = math.degrees(math.atan2(e[0][2][1] - e[0][1][1], e[0][2][0] - e[0][1][0])) % 180
     rect = [_r(e[0][0] / 2), _r(e[1][0] / 2), _r(ang)]
-    rc = ext_poly.minimum_rotated_rectangle.centroid
+    rc = mrr_poly.centroid
     if rect[0] > 1.6 * rect[1]:
         center = [rc.x, rc.y]
 

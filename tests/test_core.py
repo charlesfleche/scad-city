@@ -71,3 +71,21 @@ def test_randomize_differs_per_id_and_osm_wins():
     assert len(vals) > 1
     got = t.randomize({"angle": "42"}, random.Random(1))
     assert got["angle"] == 42.0
+
+
+def test_keep_polygon_service_drop_needs_its_pole():
+    from shapely.geometry import Polygon
+    from scad_city.assets.base import Shape
+    from scad_city.select import _inside
+
+    region = Polygon([(0, 0), (30, 0), (30, 30), (0, 30)])
+    drop = lambda a, b: Shape("polyline", [[a, b]], {}, "x", "service_drop")
+    assert _inside(drop((5, 5), (20, 5)), region)
+    assert not _inside(drop((-10, 5), (20, 5)), region)  # pole outside: no dangling wire
+
+
+def test_degenerate_boundary_gives_no_cameras():
+    from shapely.geometry import LineString, Polygon
+    from scad_city.cameras import plan_cameras
+
+    assert plan_cameras(Polygon([(0, 0), (10, 0), (20, 0)]), [], []) == {}

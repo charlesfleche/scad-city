@@ -358,6 +358,11 @@ def test_hand_added_prims_survive_polygon_and_pole_takes_its_spans(area, cli):
     v = Usd.Stage.Open(str(out))
     assert v.GetPrimAtPath("/World/utilities/" + first).IsActive()
     assert v.GetPrimAtPath("/World/cameras/top")
+    # a deactivated hand-added prim (defined in the selection layer) is shown again too
+    cli("select", "--area", "unit", "--deactivate", "my_silo")
+    out2 = area / "view2.usda"
+    sel_mod.write_view(out2, area / "scenes/unit/scene.usda")
+    assert Usd.Stage.Open(str(out2)).GetPrimAtPath("/World/industrial/my_silo").IsActive()
 
 
 # ---- download / import / analyze ------------------------------------------------------------
