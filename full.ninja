@@ -1,0 +1,3 @@
+# `uvx ninja -f full.ninja` builds the full Pointe-Saint-Charles area into build/psc-full/.
+area = psc-full
+include area.ninja

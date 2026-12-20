@@ -85,12 +85,19 @@ def svg(osm_file, area, output, cull, seed):
 # ---- SVG -> ninja --------------------------------------------------------------------
 @main.command()
 @click.argument("svg_file", type=click.Path(exists=True))
-@click.option("-o", "--output", default="build/scene.ninja", show_default=True)
+@click.option("-o", "--output", default=None, help="Default: build/<area>/scene.ninja (all generated files go next to it)")
 @click.option("--depfile", default=None, help="Write a ninja depfile (svg + python sources)")
 def plan(svg_file, output, depfile):
     """Cull + randomize the SVG, write param files and the inner ninja build."""
     from .plan import plan as run_plan
 
+    if output is None:
+        from . import svgdoc
+
+        area = svgdoc.read_svg(Path(svg_file)).area
+        if not area or area == "area":
+            area = Path(svg_file).resolve().parent.name
+        output = f"build/{area}/scene.ninja"
     counts = run_plan(Path(svg_file), Path(output), Path(depfile) if depfile else None)
     click.echo("planned: " + ", ".join(f"{n}={c}" for n, c in counts.items() if c))
 

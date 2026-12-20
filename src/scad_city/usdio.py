@@ -177,7 +177,7 @@ def write_layer(path: str | Path, layer: str, items: list[dict], meta: dict):
 def add_lights(stage: Usd.Stage, root="/World"):
     """Warm sun from the south-west (camera side, shadows fall to the north-east) + cool sky dome."""
     sun = UsdLux.DistantLight.Define(stage, f"{root}/lights/sun")
-    sun.CreateIntensityAttr(0.95)
+    sun.CreateIntensityAttr(2.4)
     sun.CreateColorAttr(Gf.Vec3f(1.0, 0.92, 0.80))
     sun.CreateAngleAttr(1.0)
     shadow = UsdLux.ShadowAPI.Apply(sun.GetPrim())
@@ -185,7 +185,7 @@ def add_lights(stage: Usd.Stage, root="/World"):
     xf = UsdGeom.Xformable(sun)
     xf.AddRotateXYZOp().Set(Gf.Vec3f(50, 0, -30))  # lights along -Z of its frame
     dome = UsdLux.DomeLight.Define(stage, f"{root}/lights/sky")
-    dome.CreateIntensityAttr(0.45)
+    dome.CreateIntensityAttr(1.1)
     dome.CreateColorAttr(Gf.Vec3f(0.70, 0.82, 1.0))
 
 

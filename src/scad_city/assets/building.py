@@ -406,7 +406,7 @@ class BuildingBase(AssetType):
         x0, y0, x1, y1 = poly.bounds
         while (x1 - x0) / pitch * (y1 - y0) / pitch > max_n * 1.6:
             pitch *= 1.25
-        body, fan = hex_color("#9aa0ac"), hex_color("#5d636e")
+        body, fan = hex_color("#d2d5da"), hex_color("#4a4f5a")
         n, x = 0, x0 + pitch / 2
         while x < x1 and n < max_n:
             y = y0 + pitch / 2

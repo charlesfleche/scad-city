@@ -49,8 +49,9 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
     else:
         cols = max(1, math.ceil(math.sqrt(n * 1.6)))
         # row 0: every variant of the library the scene uses (referenced, variant-switchable)
-        lib_json = Path("build/params") / t.name / f"{t.name}.json"
-        lib_usda = Path("build/assets") / t.name / f"{t.name}.usda"
+        bdir = Path(out).parent.parent  # build/<area>/sheets/x.usda -> build/<area>
+        lib_json = bdir / "params" / t.name / f"{t.name}.json"
+        lib_usda = bdir / "assets" / t.name / f"{t.name}.usda"
         if lib_json.exists() and lib_usda.exists():
             lib = load_spec(lib_json)
             cols = max(cols, t.variant_count)

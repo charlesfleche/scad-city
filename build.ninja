@@ -1,33 +1,4 @@
-# Root build: `uvx ninja` from the repo root builds the whole scene.
-#   1. uv sync                      (stamp file)
-#   2. scad-city plan scene.svg     -> build/scene.ninja (+ param files; depfile tracks src/)
-#   3. ninja -f build/scene.ninja   -> assets, layers, scene, contact sheets, renders
-# To build another area, change `svg` below (or run `uvx ninja -f build.ninja svg=...`).
-
-svg = scenes/psc/scene.svg
-
-rule sync
-  command = uv sync && touch $out
-  description = UV SYNC
-
-rule plan
-  command = uv run --no-sync scad-city plan $in -o $out --depfile $out.d
-  description = PLAN $in
-  depfile = $out.d
-  deps = gcc
-  restat = 1
-
-rule inner
-  command = uvx ninja -f build/scene.ninja
-  description = NINJA build/scene.ninja
-  pool = console
-
-build build/.synced: sync pyproject.toml uv.lock
-
-build build/scene.ninja: plan $svg || build/.synced
-
-# Phony output that never exists, so the inner ninja is always consulted (it is a no-op
-# when everything is up to date).
-build scene: inner build/scene.ninja
-
-default scene
+# `uvx ninja` builds the Pointe-Saint-Charles test block into build/psc/.
+# The whole area: `uvx ninja -f full.ninja` (-> build/psc-full/). Any other area: copy this file.
+area = psc
+include area.ninja

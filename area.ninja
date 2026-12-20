@@ -1,0 +1,33 @@
+# Shared by build.ninja and full.ninja; each sets `area` (a folder in scenes/) then includes this.
+#   1. uv sync                      (stamp file)
+#   2. scad-city plan <svg>         -> build/$area/scene.ninja (+ param files; depfile tracks src/)
+#   3. ninja -f build/$area/scene.ninja -> assets, layers, scene, contact sheets, renders
+
+svg = scenes/$area/scene.svg
+inner_ninja = build/$area/scene.ninja
+
+rule sync
+  command = uv sync && touch $out
+  description = UV SYNC
+
+rule plan
+  command = uv run --no-sync scad-city plan $in -o $out --depfile $out.d
+  description = PLAN $in
+  depfile = $out.d
+  deps = gcc
+  restat = 1
+
+rule inner
+  command = uvx ninja -f $in
+  description = NINJA $in
+  pool = console
+
+build build/.synced: sync pyproject.toml uv.lock
+
+build $inner_ninja: plan $svg || build/.synced
+
+# Phony output that never exists, so the inner ninja is always consulted (it is a no-op
+# when everything is up to date).
+build scene: inner $inner_ninja
+
+default scene

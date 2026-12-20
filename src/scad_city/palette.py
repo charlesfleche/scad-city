@@ -55,6 +55,6 @@ TAR = "#6a6c76"
 IRON = "#46464f"
 
 # roof colors: light and colorful so the diorama reads from above
-ROOFS_WARM = ["#e2a98a", "#d98f6c", "#e8c08a", "#ddd0b0", "#c9c2b8"]       # terracotta, sand, warm grey
-ROOFS_COOL = ["#7f9bc2", "#6fb3b0", "#9aa7bd", "#b9c4d0", "#8fb8a8"]       # slate blue, teal, ...
-ROOFS_BIG = ["#d6d3cc", "#cfd6d8", "#dcd2bc"]                              # big flat commercial/industrial
+ROOFS_WARM = ["#c9805f", "#b8694a", "#cfa66e", "#b9a98c", "#9d958a"]       # terracotta, sand, warm grey
+ROOFS_COOL = ["#5f7ea8", "#4f9a98", "#7b8aa4", "#8e9aa8", "#6f9e8c"]       # slate blue, teal, ...
+ROOFS_BIG = ["#9c9084", "#b0a08a", "#a9674f", "#5f6168", "#74706c", "#8c5a48"]   # warm grey, beige, terracotta, tar paper

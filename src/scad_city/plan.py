@@ -66,7 +66,7 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
     doc = svgdoc.read_svg(svg_path)
     types = registry.all_types()
     seed = doc.seed
-    build = Path("build")
+    build = out_ninja.parent  # everything generated for this area lives next to scene.ninja
 
     cull = unary_union([Polygon(r) for r in doc.cull]).buffer(0) if doc.cull else None
     by_type: dict[str, list[Shape]] = defaultdict(list)

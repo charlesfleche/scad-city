@@ -48,7 +48,7 @@ def render(stage: str, out: str, camera: str = "/World/cameras/iso", width: int 
         return False
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     # run through the script shebang: the python picked by PATH may be a uv tool env
-    cmd = [exe, "--camera", camera, "-w", str(width), stage, out]
+    cmd = [exe, "--disableCameraLight", "--camera", camera, "-w", str(width), stage, out]
     r = subprocess.run(cmd, env=env, capture_output=True, text=True)
     if r.returncode != 0 or not Path(out).exists():
         print(r.stdout[-2000:], r.stderr[-2000:], file=sys.stderr)
