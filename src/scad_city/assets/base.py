@@ -71,6 +71,7 @@ class Part:
 
     shape: Any
     color: tuple[float, float, float]
+    lit: bool = False  # emissive night-light geometry (written to the separate `lit_windows` mesh)
 
 
 class AssetType:

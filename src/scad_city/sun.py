@@ -23,6 +23,7 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux
 DEFAULT_SUN = "/World/lights/sun"
 DEFAULT_SKY = "/World/lights/sky"
 STRIP_FRAMES = 8
+LIT_ELEVATION = 6.0  # deg: windows are lit while the sun is lower than this (dawn / dusk)
 
 
 # ---- solar position ------------------------------------------------------------------------------
@@ -194,11 +195,15 @@ def build_sun_layer(out: str | Path, lat: float, lon: float, date: dt.date, dura
     k_int = sky.CreateAttribute("inputs:intensity", Sdf.ValueTypeNames.Float)
     span = (sset - rise).total_seconds()
     noon_el, noon_t = -90.0, rise
+    lit_states: list[tuple[int, bool]] = []  # (frame, windows lit) at each change
     for f in range(n):
         when = rise + dt.timedelta(seconds=span * f / (n - 1))
         az, el = solar_position(lat, lon, when)
         if el > noon_el:
             noon_el, noon_t = el, when
+        lit = el < LIT_ELEVATION
+        if not lit_states or lit_states[-1][1] != lit:
+            lit_states.append((f, lit))
         el_l = max(el, 0.4)  # never below the ground plane
         look = sun_look(el, az < 180)
         tc = Usd.TimeCode(f)
@@ -207,6 +212,14 @@ def build_sun_layer(out: str | Path, lat: float, lon: float, date: dt.date, dura
         s_int.Set(float(base_sun * look["sun_power"]), tc)
         k_col.Set(Gf.Vec3f(*look["sky_color"]), tc)
         k_int.Set(float(base_sky * look["sky_power"]), tc)
+    n_lit = 0
+    if scene and Path(scene).exists():  # lit windows live in the asset payloads: one visibility track per building
+        for p in st.Traverse():
+            if p.GetName() == "lit_windows":
+                vis = UsdGeom.Imageable(stage.OverridePrim(p.GetPath())).CreateVisibilityAttr()
+                for f, lit in lit_states:
+                    vis.Set(UsdGeom.Tokens.inherited if lit else UsdGeom.Tokens.invisible, Usd.TimeCode(f))
+                n_lit += 1
     tz, tzname = local_name(lon)
     info = {"date": str(date), "lat": lat, "lon": lon, "frames": n, "fps": fps,
             "sunrise_utc": rise.isoformat(), "sunset_utc": sset.isoformat(), "timezone": tzname,
@@ -214,7 +227,7 @@ def build_sun_layer(out: str | Path, lat: float, lon: float, date: dt.date, dura
             "sunset_local": sset.replace(tzinfo=dt.timezone.utc).astimezone(tz).strftime("%H:%M"),
             "noon_elevation": round(noon_el, 2), "sun": sun_path, "sky": sky_path,
             "sunrise_azimuth": round(solar_position(lat, lon, rise)[0], 1),
-            "sunset_azimuth": round(solar_position(lat, lon, sset)[0], 1)}
+            "sunset_azimuth": round(solar_position(lat, lon, sset)[0], 1), "lit_window_meshes": n_lit}
     stage.GetRootLayer().customLayerData = {"scad_city_sun": {k: v for k, v in info.items()}}
     stage.GetRootLayer().Save()
     return info

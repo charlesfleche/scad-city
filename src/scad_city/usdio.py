@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 
 import numpy as np
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, Vt
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade, Vt
 
 from .mesh import Mesh
 
@@ -137,12 +137,32 @@ def define_mesh(stage: Usd.Stage, path: str, mesh: Mesh) -> UsdGeom.Mesh:
     return m
 
 
+LIT_EMISSIVE = (1.0, 0.75, 0.35)
+
+
+def define_lit_windows(stage: Usd.Stage, mesh: Mesh):
+    """`/geo/lit_windows`: emissive warm panes, invisible by default (scene.usda looks as without them);
+    the sun animation (sun.py) switches `visibility` on at dusk and dawn."""
+    m = define_mesh(stage, "/geo/lit_windows", mesh)
+    m.CreateVisibilityAttr(UsdGeom.Tokens.invisible)
+    mat = UsdShade.Material.Define(stage, "/geo/lit_window_mat")
+    sh = UsdShade.Shader.Define(stage, "/geo/lit_window_mat/surface")
+    sh.CreateIdAttr("UsdPreviewSurface")
+    sh.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(*LIT_EMISSIVE))
+    sh.CreateInput("emissiveColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(*LIT_EMISSIVE))
+    sh.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(1.0)
+    mat.CreateSurfaceOutput().ConnectToSource(sh.ConnectableAPI(), "surface")
+    UsdShade.MaterialBindingAPI.Apply(m.GetPrim()).Bind(mat)
+
+
 def write_geometry_layer(path: str | Path, mesh: Mesh):
     """`<key>.vN.usdc`: a default prim `geo` holding one merged mesh."""
     stage = new_stage(path)
     geo = UsdGeom.Xform.Define(stage, "/geo")
     stage.SetDefaultPrim(geo.GetPrim())
     define_mesh(stage, "/geo/mesh", mesh)
+    if mesh.lit is not None and mesh.lit.triangle_count:
+        define_lit_windows(stage, mesh.lit)
     stage.GetRootLayer().Save()
 
 

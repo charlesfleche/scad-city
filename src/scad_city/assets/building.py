@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import os
+import random
 import re
 from collections import namedtuple
 
@@ -119,12 +120,18 @@ def _mean(pts):
     return tuple(sum(p[i] for p in pts) / n for i in range(3))
 
 
+LIT_COLOR = (1.0, 0.75, 0.35)
+LIT_FRACTION = 0.4  # share of window panes lit at dusk / dawn
+LIT_OFFSET = 0.03  # m in front of the wall (glass is at 0.02, mullions at 0.04 from `depth`)
+
+
 class Builder:
     """Collects small solids, one `Raw` per color. Local frame of facade primitives:
     origin `o` (x, y), tangent `t`, outward normal `n` (2D unit vectors), z up."""
 
     def __init__(self):
         self.raw: dict[tuple, Raw] = {}
+        self.lit = Raw()  # night-lit window panes (own mesh, see Part.lit)
 
     def _r(self, color) -> Raw:
         key = tuple(round(float(c), 3) for c in color)
@@ -219,7 +226,10 @@ class Builder:
         self.solid(list(base) + [apex], faces, color)
 
     def parts(self) -> list[Part]:
-        return [Part(r, k) for k, r in self.raw.items() if r.t]
+        parts = [Part(r, k) for k, r in self.raw.items() if r.t]
+        if self.lit.t:
+            parts.append(Part(self.lit, LIT_COLOR, lit=True))
+        return parts
 
 
 # ---------------------------------------------------------------------------------------
@@ -355,6 +365,9 @@ def window(b, e, s, z0, w, h, st, border=0.22, sill=True, mullion=True, rng=None
     if rng is not None and st.glass_alt and rng.random() < 0.12:
         glass = st.glass_alt
     b.quad(o, t, n, -w / 2, w / 2, depth + 0.02, z0, z0 + h, glass)
+    if random.Random(f"{o[0]:.2f},{o[1]:.2f},{z0:.2f}").random() < LIT_FRACTION:  # deterministic per pane
+        p = lambda s, z: (o[0] + t[0] * s + n[0] * (depth + LIT_OFFSET), o[1] + t[1] * s + n[1] * (depth + LIT_OFFSET), z)  # noqa: E731
+        b.lit.poly([p(-w / 2, z0), p(w / 2, z0), p(w / 2, z0 + h), p(-w / 2, z0 + h)])
     if mullion and h > 1.2:
         b.quad(o, t, n, -0.06, 0.06, depth + 0.04, z0, z0 + h, st.frame)
         b.quad(o, t, n, -w / 2, w / 2, depth + 0.04, z0 + h * 0.5 - 0.06, z0 + h * 0.5 + 0.06, st.frame)

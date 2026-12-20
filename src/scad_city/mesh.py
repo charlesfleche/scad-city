@@ -28,6 +28,7 @@ class Mesh:
     triangles: np.ndarray  # (M, 3) int32
     normals: np.ndarray  # (N, 3) float32
     colors: np.ndarray  # (N, 3) float32
+    lit: "Mesh | None" = None  # emissive `lit_windows` mesh (shown at dusk/dawn by the sun animation)
 
     @property
     def triangle_count(self) -> int:
@@ -37,6 +38,9 @@ class Mesh:
 def tessellate(parts: list[Part], tolerance: float = TOLERANCE, angular: float = ANGULAR) -> Mesh:
     """Tessellate and merge parts. Vertices are per-face, so planar faces stay flat-shaded
     and curved faces get smooth area-weighted normals."""
+    lit_parts = [p for p in parts if p.lit]
+    if lit_parts:
+        parts = [p for p in parts if not p.lit]
     pts, tris, cols = [], [], []
     offset = 0
     for part in parts:
@@ -49,9 +53,12 @@ def tessellate(parts: list[Part], tolerance: float = TOLERANCE, angular: float =
         tris.append(np.array(t, dtype=np.int64) + offset)
         cols.append(np.tile(np.array(part.color, dtype=np.float32), (len(verts), 1)))
         offset += len(verts)
+    lit = None
+    if lit_parts:
+        lit = tessellate([Part(p.shape, p.color) for p in lit_parts], tolerance, angular)
     if not pts:
         z = np.zeros((0, 3))
-        return Mesh(z.astype(np.float32), z.astype(np.int32), z.astype(np.float32), z.astype(np.float32))
+        return Mesh(z.astype(np.float32), z.astype(np.int32), z.astype(np.float32), z.astype(np.float32), lit)
     points, triangles, colors = np.vstack(pts), np.vstack(tris), np.vstack(cols)
     # area-weighted vertex normals
     a, b, c = (points[triangles[:, i]] for i in range(3))
@@ -64,7 +71,7 @@ def tessellate(parts: list[Part], tolerance: float = TOLERANCE, angular: float =
     if AO_ENABLED:
         colors = apply_ao(points, normals, colors)
     return Mesh(points.astype(np.float32), triangles.astype(np.int32),
-                normals.astype(np.float32), colors)
+                normals.astype(np.float32), colors, lit)
 
 
 def apply_ao(points, normals, colors, ao_min: float = AO_MIN, height: float = AO_HEIGHT):
