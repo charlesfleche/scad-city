@@ -1,0 +1,50 @@
+#usda 1.0
+(
+    customLayerData = {
+        dictionary scad_city = {
+            string area = "royal"
+            string bbox = "[45.4958, -73.6003, 45.5138, -73.5745]"
+            string command = '["import", "--area", "royal"]'
+            string origin = "[45.5048, -73.5874]"
+            int seed = 0
+            double tile_size = 1000
+            int tiles = 23
+            string units = "meters, Z-up, x=east y=north around origin; tile layers are local to their tile corner"
+        }
+    }
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [
+        @./osm/t_em01_nm01.usdc@,
+        @./osm/t_em01_nm02.usdc@,
+        @./osm/t_em01_np00.usdc@,
+        @./osm/t_em01_np01.usdc@,
+        @./osm/t_em02_nm01.usdc@,
+        @./osm/t_em02_nm02.usdc@,
+        @./osm/t_em02_np00.usdc@,
+        @./osm/t_em02_np01.usdc@,
+        @./osm/t_em03_nm01.usdc@,
+        @./osm/t_em03_np00.usdc@,
+        @./osm/t_em03_np01.usdc@,
+        @./osm/t_em03_np02.usdc@,
+        @./osm/t_em04_nm01.usdc@,
+        @./osm/t_em04_np00.usdc@,
+        @./osm/t_em04_np01.usdc@,
+        @./osm/t_ep00_nm01.usdc@,
+        @./osm/t_ep00_nm02.usdc@,
+        @./osm/t_ep00_np00.usdc@,
+        @./osm/t_ep00_np01.usdc@,
+        @./osm/t_ep01_nm01.usdc@,
+        @./osm/t_ep01_nm02.usdc@,
+        @./osm/t_ep01_np00.usdc@,
+        @./osm/t_ep01_np01.usdc@
+    ]
+    upAxis = "Z"
+)
+
+def Xform "World" (
+    kind = "group"
+)
+{
+}
+

@@ -5,8 +5,8 @@ Target look: toy-like diorama (in the spirit of top-down 3/4 "Echoes of Wisdom"
 style): chunky shapes, saturated pastel vertex colors, no textures.
 Target budget: the test block must fit a Nintendo Switch 2: up to ~2M triangles (shadows are fine),
 ~500-5000 triangles per building, up to ~800 per tree, 100-800 per street furniture piece.
-Current numbers (`stats.txt`): `psc` about 0.96M triangles (residential 242k, vegetation 227k, vehicles 128k);
-`psc-full` about 3.9M (residential 1.34M, vegetation 1.05M). Buried and hidden faces are dropped (`trim.py`: no wall
+Current numbers (`stats.txt`): `psc` about 1.12M triangles (residential 242k, vegetation 227k, vehicles 128k; the terrain drape splits the long triangles of the ground and the roads, ground 37k -> 317k, roads 46k -> 103k on psc-full);
+`psc-full` about 4.5M (residential 1.34M, vegetation 1.05M). Buried and hidden faces are dropped (`trim.py`: no wall
 bottoms or parapet tops, flat decals instead of thin slabs, no hidden caps); instanced types share one mesh per variant.
 
 ## Pipeline
@@ -287,6 +287,42 @@ are surface models with towers and trees.
   tiles of different steps.
 - `flattened(polygons, level)` returns a copy with the cells under the polygons (water) set to a level.
 - `footprint_range(polygon)` returns (min, max) height along an outline: a building's plinth goes down to the min.
+
+### The city on the terrain
+
+Everything is generated flat (z = 0 at its anchor) and put on the terrain at one of two places: `plan` (placement) or
+the asset process (draping). Without `build/dem/island.npy` the plan warns and the scene is flat; with it:
+
+1. **Area terrain.** `plan` crops the DEM to the area (+600 m) and writes `build/<area>/terrain_raw.npy`; then it
+   gives every OSM water polygon a *level* (`Terrain.shore_level`: the 15th percentile of the terrain along its outline,
+   so the water is never above a bank) and flattens the cells it touches to `level + CANAL_BED` (the basin) and a 14 m terrace around it to `level` (so the quay
+   is a uniform wall, not a cliff on the uphill side of a lake), giving `build/<area>/terrain.npy`. The DTM has river bathymetry down to about -70 m: after flattening, the ground under
+   water is a flat basin 2.4 m under the shore. The two files are implicit inputs of the aggregate assets and the tile
+   layers, so a DEM change rebuilds them.
+2. **Water.** The water asset gets `level` per shape in its params: quay walls from the basin to the bank (top at the
+   terrain, never below the surface), the water block, surface layers and ripples are the old flat model shifted to the
+   level of their body. Boats stand at the level of their water polygon.
+3. **Ground.** `Ground` keeps its flat model (landuse decals at +0.02..0.06, topsoil decal 0.25 m below them, a soil
+   skirt to the slab floor -8 m along the edge of the area). `ground_ctx.drape_parts` then splits triangle edges
+   longer than 8 m (conforming midpoint refinement, no cracks) and sets `z += height(x, y)`. Tile edges share their
+   vertices because both tiles sample the same terrain function.
+4. **Draped assets** (roads, sidewalks, paths, rails, barriers, steps, garden ground): the same drape, +0.08 m
+   (`AssetType.drape_lift`), after tessellation. The relative height stack (asphalt < markings < sidewalk) is kept
+   because every vertex gets the same terrain function. Types that place their own z set `drape = False`: wires hang
+   between pole tops, so power/hv lines and service drops add the terrain height at their poles.
+5. **Decks.** A road over water gets a straight deck (`road.Deck`): the height of a point is interpolated along the
+   road from the *raw* (not flattened) terrain 3 m beyond each end of the water crossing, never lower than the quay.
+   OSM `bridge=yes` / `layer>0` ways (param `bridge`) are one straight deck between the terrain at their two ends.
+6. **Placed assets.** Instanced props: `render` carries `translate z = height(anchor)` (a prop on a bridge stands above
+   the water level). Footprint assets (buildings, substations...): the floor is the highest terrain height along the
+   outline, and a plinth (`plinth` in the spec, foundation walls from the floor down to the lowest height, built in
+   the asset by `assetgen.plinth_parts`) hides the slope.
+7. **Proxies and cameras.** The tile proxy ground, green and water are triangulated, split to 25 m edges and draped on
+   the terrain (water flat at its level, +1.2 m); building boxes run from the lowest to the highest outline height.
+   Cameras (`cameras.py`) fit their view to points above the terrain and look at the ground height under the target.
+
+The `royal` area (`royal.ninja`, `scenes/royal/`, 2 x 2 km: Mont-Royal, the cemetery edge, Beaver Lake and the downtown slope
+to McGill) is the test bench for slopes.
 
 `examples/render_terrain.py` writes `build/terrain/terrain.usda` (5x5 tiles around the summit, 3x3 around Pointe-Saint-Charles,
 colored by height) for `scad-city render`.

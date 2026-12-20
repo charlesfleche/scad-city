@@ -17,7 +17,7 @@ game *The Legend of Zelda: Echoes of Wisdom* (see [`docs/MOODBOARD.md`](docs/MOO
 
 The test area is the north of Pointe-Saint-Charles, a Montreal neighbourhood between the Lachine Canal and the CN
 railway: row-house streets, a church, the Nordelec building, big industrial sheds, a canal.
-The test block is about 960,000 triangles; the whole neighbourhood is about 3.9 million.
+The test block is about 1.1 million triangles; the whole neighbourhood is about 4.5 million.
 
 ![The test block seen from the south-east: the canal, the Nordelec building, residential streets, industrial sheds](docs/images/psc-overview.png)
 
@@ -41,7 +41,7 @@ The test block is about 960,000 triangles; the whole neighbourhood is about 3.9 
 - **Incremental builds** through a [ninja](https://ninja-build.org) graph generated per scene: one node per asset.
 - **Extensible.** An asset type is one Python class; external packages add types through an entry point.
 - **Scales.** The same pipeline builds the 3-block test area and the whole neighbourhood (about 1,000 houses, 2,250
-  trees, 1,060 road segments, 3.9 M triangles). It is organised for the whole island of Montreal: one island-wide grid of
+  trees, 1,060 road segments, 4.5 M triangles). It is organised for the whole island of Montreal: one island-wide grid of
   1 km tiles, a browsable `/World/tiles/<tile>/...` hierarchy, asset payloads loaded per tile, a crude `proxy` per tile,
   and one file and one ninja target per tile.
 
@@ -451,10 +451,10 @@ after `uv run scad-city plan scenes/NAME/scene.usda`, or copy `full.ninja` (it o
 
 The polygon follows the Lachine Canal (the water is part of the diorama, with its boats and ducks), the CN railway
 and Autoroute 15. The downloaded box holds about 3,500 residential buildings, 8,700 trees and 4,500 road segments;
-the polygon keeps about 1,000 buildings, 2,250 trees and 1,060 road segments, around 3.9 million triangles
+the polygon keeps about 1,000 buildings, 2,250 trees and 1,060 road segments, around 4.5 million triangles
 (`stats.txt`, or `uv run scad-city stats build/psc-full/scene/scene.usda`). Rough times on a 24-thread desktop:
-import 4-5 minutes, select about 1 minute, `uvx ninja -f full.ninja` about 9 minutes (7 tiles). The full scene is meant to be
-looked at in pieces: the 3.9 M triangles are above the budget of the test block (see [`docs/DESIGN.md`](docs/DESIGN.md)).
+import 4-5 minutes, select about 1 minute, `uvx ninja -f full.ninja` about 10 minutes (7 tiles). The full scene is meant to be
+looked at in pieces: the 4.5 M triangles are above the budget of the test block (see [`docs/DESIGN.md`](docs/DESIGN.md)).
 
 ```sh
 uv run scad-city download --area psc-full --bbox 45.4745,-73.5760,45.4925,-73.5440   # ~36 MB cache, about a minute
@@ -462,8 +462,27 @@ uv run scad-city import --area psc-full      # -> scenes/psc-full/osm.usda + osm
 
 uv run scad-city select --area psc-full --keep-polygon "45.47676,-73.57742 45.48416,-73.56845 45.48507,-73.56709 45.48535,-73.56637 45.48700,-73.56359 45.48729,-73.56394 45.48798,-73.56270 45.48822,-73.56168 45.49135,-73.55594 45.49105,-73.55532 45.49067,-73.55496 45.49031,-73.55480 45.48929,-73.55505 45.49056,-73.55675 45.48710,-73.55640 45.48440,-73.55670 45.48230,-73.55790 45.48060,-73.56020 45.47720,-73.56600 45.47630,-73.57010 45.47590,-73.57550 45.47621,-73.57550 45.47650,-73.57686 45.47597,-73.57742"
 
-uvx ninja -f full.ninja                      # -> build/psc-full/ (about 9 min)
+uvx ninja -f full.ninja                      # -> build/psc-full/ (about 10 min)
 ```
+
+### On the terrain: Mont-Royal
+
+Everything stands on the real ground. `uvx ninja` runs `scad-city dem` first (once: the NRCan MRDEM-30 bare-earth model,
+a few MB read from a Cloud-Optimized GeoTIFF into `build/dem/`); without it, or offline, the scene is built flat with a
+warning. The plan carves each water body into the terrain at a constant level, puts every prop at the terrain height
+under it, gives buildings on a slope a plinth down to the lowest point of their outline, and the assets that lie on the
+ground (roads, sidewalks, rails, fences, steps, the ground itself) are draped: their triangles are split and every
+vertex follows the terrain. Bridges are straight decks between their two banks. The `royal` area is the slope test:
+2 x 2 km from the Mont-Royal summit down to McGill.
+
+![Mont-Royal seen from downtown: the mountain park rising behind the grid of streets and buildings](docs/images/royal-mountain.png)
+
+```sh
+uv run scad-city dem                            # the terrain, once (also run by ninja)
+uvx ninja -f royal.ninja                        # -> build/royal/ (scenes/royal/ was imported from an Overpass download)
+```
+
+The details (levels, draping, plinths, decks, proxies, cameras) are in [`docs/DESIGN.md`](docs/DESIGN.md#terrain).
 
 ### Edit the selection
 
@@ -541,10 +560,14 @@ downscaled to 1200 px and palette-quantized.
   they cannot be deactivated one by one. Ground-level people, cats and squirrels are separate prims. No squirrels on
   roofs, no cats on back fences.
 - **Boats and ducks** are placed on the water polygons only; they do not move.
+- **Terrain:** the DEM is 30 m resampled to 10 m, so a slope is smooth and small features (embankments, retaining walls,
+  a street cut into a hillside) are not there. One level per water polygon (the 15th percentile of its shore), so a
+  long river is flat. A bridge over land (`bridge=yes`) needs a re-import of OSM data made before this param existed.
+  Service-drop brackets use the terrain height at the facade, not the plinth height.
 - **Lit windows and street lights** are a visibility switch (dusk/dawn). Only street lamps and the `streetlight_arm` pole have lit lamps; bus shelters, BIXI stations and shop signs do not.
 - **Data accuracy is OSM's.** Missing levels, heights, names or whole buildings show up as such; generated props
   (poles, parked cars, trees, backyards, boats) are plausible, not surveyed.
-- **Size:** the full area is about 3.9 M triangles and takes a while to build. The 1,800 sun frames are not rendered
+- **Size:** the full area is about 4.5 M triangles and takes a while to build. The 1,800 sun frames are not rendered
   by default; `ninja sun_gif` renders 48 of them.
 
 ## How this repository was made
