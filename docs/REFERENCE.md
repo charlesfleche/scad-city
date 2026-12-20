@@ -41,6 +41,31 @@ railway are clipped to. Re-running `import` only rewrites the OSM layers (`osm.u
 
 Tests (offline, a few seconds): `uv run pytest`.
 
+## Motorways, bridges, banks and streams
+
+All in the `road` / `railway` / `water` aggregates (helper modules `assets/motorway.py`, `assets/bridge.py`), plus the `stream` type.
+
+- **Motorways at grade** (`highway=motorway|trunk|*_link`, `tunnel=yes` is not drawn): carriageway of `lanes` x 3.6 m + shoulders
+  (params `lanes`, `oneway`, `cut`), lane dashes, white/yellow edge lines, a Jersey barrier on the median side of every one-way
+  carriageway, concrete parapets both sides in a cutting (`cutting=yes` or `layer<0`; the terrain is not cut, the parapets only mark the trench).
+- **Decks** (on the terrain only; `bridge=yes` or motorway `layer>0`, classes motorway..tertiary, paths and rail): a slab (asphalt top, concrete
+  edge and underside), Jersey parapets (motorway) or sidewalks + railings, piers down to the terrain / river bed, lane marks. The deck height is
+  a smooth *lift field*: terrain + `H` x smoothstep(distance to the nearest ground contact / ramp), 4.5 % grade. `Road.prepare` (a plan-time
+  hook, `AssetType.prepare`) computes per chain of elevated ways the ground contacts, `H` (5.4 m x layer over land, 4.5 + 0.025 x crossing over
+  water, named bridges below), the water spans and the joint piers from the whole, unclipped ways and stores them in the shape params, so every
+  tile that clips a bridge builds the same deck, piers and trusses.
+- **River bridges** (param `structure`, from `bridge:structure` or the name): `girder` (default, piers every 34 m), `box`, `truss`, `cantilever`
+  (Jacques-Cartier, green, deepest over the piers), `arch` (Honore-Mercier, Concorde), `cable` (Champlain: tower + stay fans), applied to the
+  part of the deck over water; piers stand in the water.
+- **Banks** (`water` param = OSM `water=*`/`waterway`): `canal basin lock reservoir` keep the stone quay walls, rivers/lakes/ponds get an earth
+  bank with riprap rocks (<= 650 per body and tile). Huge polygons (the St Lawrence) are owned by the tile of their outline nearest to the island
+  box (`guide.owner_tile`), and clipped per tile by `plan`.
+- **`stream`** (layer `waterways`): `waterway=stream|ditch|drain` as a draped channel ribbon in an earth bank, cut where water polygons start.
+- **Roundabouts** (`junction=roundabout` rings): kerb ring and grass island.
+- Not modelled: tunnels and their portals, real trench cuts, overhead signs, bus lanes, cars/poles on decks (skipped on `bridge` roads).
+- Test areas: `uvx ninja -f turcot.ninja` (Turcot interchange, Lachine canal) and `-f jc.ninja` (Jacques-Cartier bridge): `scad-city import` reads
+  symlinks to the island tiles in `build/osm/<area>/` (plus the tile that owns the big water polygon), then `select --keep-polygon`.
+
 ## Hand-added prims (example: the Allez Up silos)
 
 The Allez Up climbing silos are not in OpenStreetMap, so they live in the selection layer as hand-added
@@ -287,8 +312,8 @@ build/<area>/sheets/<type>.usda              contact sheet: /World/items/<label_
 - **Asset kinds.** *footprint* (buildings): one asset per footprint, variants are alternative
   styles on the same ground shape. *instanced* (tree, street_lamp, bench): one shared library
   per type; every `render` prim references it (`instanceable`) and picks a variant by name.
-  *aggregate* (ground, water, road, railway): one mesh per tile and layer, clipped at the tile edge (the cut is made by `plan`).
-- **Scene layers** (the `<layer>` level under each tile): ground, water, railway, roads, industrial, civic, commercial, residential,
+  *aggregate* (ground, water, stream, road, railway): one mesh per tile and layer, clipped at the tile edge (the cut is made by `plan`).
+- **Scene layers** (the `<layer>` level under each tile): ground, water, waterways, railway, roads, industrial, civic, commercial, residential,
   vegetation, street_furniture, utilities, hv_lines, barriers, steps, leisure, vehicles, people, critters, boats,
   garden_ground, gardens. One prim per tile each; a tile's scene layer file holds all of them, so a tile can be muted, replaced or rebuilt alone.
 - **Variants.** In usdview, select a tree's `render` prim and change its `variant` variant set: the

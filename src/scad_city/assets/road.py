@@ -16,6 +16,8 @@ from shapely import STRtree
 from shapely.geometry.polygon import orient
 
 from .. import ground_ctx
+from . import bridge as bridge_mod
+from . import motorway as mw
 from ..mesh import V3, Raw, extrude_geom
 from ..trim import extrude_geom_nb
 from ..palette import hex_color
@@ -63,6 +65,14 @@ class Road(AssetType):
         Param("footway", str, "", "OSM footway subtype (crossing is drawn as a zebra)", from_osm=True),
         Param("service", str, "", "OSM service subtype (parking_aisle becomes a parking surface)", from_osm=True),
         Param("bridge", bool, False, "OSM bridge=yes (or layer > 0): a straight deck between the terrain heights at its ends", from_osm=True),
+        Param("lanes", int, 0, "OSM lanes of the carriageway (motorways: the number of lane dashes and the width)", range=(0, 6), from_osm=True),
+        Param("oneway", bool, False, "OSM oneway (a motorway carriageway gets a Jersey barrier on its left edge)", from_osm=True),
+        Param("layer", int, 0, "OSM layer (> 0: elevated deck, height from the chain it belongs to)", range=(0, 0), from_osm=True),
+        Param("cut", bool, False, "A motorway in a cutting (OSM cutting=yes / layer < 0): concrete parapets on both sides", from_osm=True),
+        Param("structure", str, "", "Bridge type over water: girder box truss cantilever arch cable (blank: from the OSM structure/name)",
+              choices=["", *bridge_mod.STRUCTURES], from_osm=True),
+        Param("junction", str, "", "OSM junction=roundabout: a grass island in the ring", from_osm=True),
+        Param("name", str, "", "OSM name (picks the type and the clearance of the iconic bridges)", from_osm=True),
         Param("sidewalk", float, 2.4, "Sidewalk width on each side (m)", range=(2.4, 2.4)),
     ]
 
@@ -85,6 +95,23 @@ class Road(AssetType):
         if tags.get("lanes", "").isdigit() and hw in WIDTHS and hw != "service":
             w = max(w, int(tags["lanes"]) * 3.0 + 1)
         out = {"highway": hw, "width": float(w)}
+        if hw in mw.CLASSES:
+            out["width"] = mw.width_of(tags)
+            out["lanes"] = mw.lanes_of(tags)
+            out["oneway"] = tags.get("oneway") in ("yes", "true", "1", "-1") or hw.endswith("_link")
+            layer = str(tags.get("layer", ""))
+            if tags.get("cutting") == "yes" or (layer.lstrip("-").isdigit() and int(layer) < 0):
+                out["cut"] = True
+        if tags.get("name") and hw in WIDTHS and bridge_mod.named(tags["name"]):
+            out["name"] = tags["name"]
+        if tags.get("junction") == "roundabout":
+            out["junction"] = "roundabout"
+        st = bridge_mod.structure_of(tags)
+        if st and hw in WIDTHS:
+            out["structure"] = st
+        layer = str(tags.get("layer", "")).lstrip("+")
+        if layer.isdigit() and int(layer) > 0:
+            out["layer"] = int(layer)
         if tags.get("footway"):
             out["footway"] = tags["footway"]
         if tags.get("service") == "parking_aisle":
@@ -94,6 +121,9 @@ class Road(AssetType):
             out["bridge"] = True
         return out
 
+    def prepare(self, by_type):
+        bridge_mod.prepare(by_type.get("road", []), by_type.get("water", []))
+
     def build_aggregate(self, shapes, params, variant, rng, extent, water):
         ext = rings_to_polygon(extent)
         wat = unary_union([rings_to_polygon(w["rings"]) for w in water]).buffer(0.8) if water else None
@@ -101,7 +131,10 @@ class Road(AssetType):
         car, walk, paths, cycle, cross, aisles = [], [], [], [], [], []
         terrain = ground_ctx.active()
         bridges: list[tuple[LineString, float]] = []  # OSM bridges over land: (line, width)
+        decks: list[dict] = []  # viaducts and river bridges (bridge.py)
+        motor: list[tuple] = []  # motorways at grade (motorway.py)
         all_lines: list[LineString] = []
+        islands: list[Polygon] = []  # roundabout centres
         for sh in shapes:
             p = sh["params"]
             hw = p.get("highway", "residential")
@@ -110,11 +143,22 @@ class Road(AssetType):
                 continue
             w = float(p.get("width", 7))
             all_lines.append(line)
+            if p.get("junction") == "roundabout" and line.is_ring and hw in WIDTHS:
+                isle = Polygon(line).buffer(-(w / 2 + 0.4), join_style=1)
+                if not isle.is_empty and isle.area > 12:
+                    islands.append(isle)
+            if terrain and bridge_mod.wants_deck(p):
+                decks.append(sh)
+                continue
             if hw in PATHS:
                 if p.get("footway") == "crossing":
                     cross.append(line)
                 else:
                     (cycle if hw == "cycleway" else paths).append(line.buffer(w / 2, cap_style=2, quad_segs=1))
+                continue
+            if hw in mw.CLASSES:
+                motor.append((line, w, int(p.get("lanes") or mw.lanes_of({"highway": hw})), bool(p.get("oneway")),
+                              bool(p.get("cut")), hw.endswith("_link")))
                 continue
             if terrain and p.get("bridge") and hw in WIDTHS:
                 bridges.append((line, w))
@@ -171,9 +215,17 @@ class Road(AssetType):
             add(road, 0, ROAD_TOP, ASPHALT)
             if walk_area is not None:
                 add(walk_area, 0, CURB, SIDEWALK)
+        if islands:  # a roundabout: kerb ring and a grass island
+            isl = unary_union(islands)
+            add(isl.buffer(0.35).difference(isl), 0, CURB, SIDEWALK)
+            add(isl, 0, CURB * 0.8, "#8fbf6a")
         if cross:
             z = unary_union(_zebras(cross))
             add(z.intersection(road) if road is not None else z, ROAD_TOP, MARK_TOP, STRIPE)
+        if motor:
+            parts += mw.build(motor, ext.difference(wat) if wat is not None else ext, bool(terrain))
+        if decks:
+            parts += bridge_mod.build(decks, ext, water)
         for line, w in bridges:  # OSM bridges over land: a straight deck between the terrain heights at its ends
             deck = Deck.between_ends(line)
             body = line.buffer(w / 2, cap_style=2, join_style=1, quad_segs=2).intersection(ext)
@@ -183,7 +235,9 @@ class Road(AssetType):
 
     def sample(self, rng):
         mk = lambda pts, hw, **kw: {"rings": [pts], "params": {"highway": hw, "width": WIDTHS.get(hw) or PATHS[hw], **kw}}
-        return ([mk([(-40, 0), (40, 0)], "secondary"), mk([(0, -40), (0, 40)], "residential"),
+        return ([mk([(-40, 0), (40, 0)], "secondary"),
+                 mk([(-40, 25), (-10, 25), (40, 32)], "motorway", lanes=3, oneway=True, width=mw.width_of({"lanes": 3, "oneway": "yes"})),
+                 mk([(-40, 38), (-10, 38), (40, 45)], "motorway", lanes=2, oneway=True, cut=True, width=mw.width_of({"lanes": 2, "oneway": "yes"})), mk([(0, -40), (0, 40)], "residential"),
                  mk([(-40, -30), (-10, -10), (20, 30)], "service"), mk([(10, -35), (30, -10)], "footway"),
                  mk([(8, 10), (14, 10)], "footway", footway="crossing"),
                  mk([(-6, -18), (6, -18)], "footway", footway="crossing")],

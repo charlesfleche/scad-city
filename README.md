@@ -527,6 +527,24 @@ Each one is an ordinary instanced library asset with named variants.
 
 Test areas: `b7.ninja` (Bâtiment 7 corner, hippies and punks); `build/osm/plateau`, `outremont`, `oldmtl` are tile folders
 (symlinks into `build/osm/montreal/`) imported with `scad-city import --area <name>`. Note that Bâtiment 7 lies just east of
+### Motorways, viaducts and river bridges
+
+Elevated roads and rails are decks whose height is a smooth field over the terrain (a 4.5 % ramp up from the ground
+contacts of the whole chain of elevated ways, level over the water), with parapets and piers down to the terrain or the
+river bed. Over water the deck takes a named structure: truss, cantilever (the green Jacques-Cartier bridge), arch,
+cable-stayed, box girder. Motorways at grade get lane marks and a Jersey barrier on the median side; natural banks get
+riprap, canals keep their stone walls; `waterway=stream` is a draped channel. Details in
+[`docs/REFERENCE.md`](docs/REFERENCE.md#motorways-bridges-banks-and-streams).
+
+![The Jacques-Cartier bridge over the St Lawrence: a green cantilever truss on piers in the river, approach viaducts on the banks](docs/images/jc-bridge.png)
+
+```sh
+uvx ninja -f jc.ninja       # the bridge (scenes/jc/ imported from the island tiles, see the comment in jc.ninja)
+uvx ninja -f turcot.ninja   # the Turcot interchange: viaducts, ramps, the Lachine canal, the rail yards
+```
+
+### Edit the selection
+
 the `psc-full` selection polygon, so `psc-full` has none of them.
 
 ```sh

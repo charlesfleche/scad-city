@@ -181,7 +181,31 @@ def owner_tile(shape: Shape) -> str:
         except Exception:
             cx = sum(p[0] for p in ring) / len(ring)
             cy = sum(p[1] for p in ring) / len(ring)
-    return grid.tile_name_of(cx, cy)
+    i, j = grid.tile_of(cx, cy)
+    if shape.kind != "point" and (i, j) not in _island_tiles():
+        # a huge shape (the St Lawrence polygon) whose centroid is off the island grid would own a tile that has no
+        # file: give it to the tile of the outline point nearest to the island box (that tile holds its member ways)
+        from shapely.ops import nearest_points
+
+        s, w, n, e = grid.ISLAND_BBOX
+        (x0, y0), (x1, y1) = grid.projection().to_local(s, w), grid.projection().to_local(n, e)
+        from shapely.geometry import box
+
+        line = Polygon(ring).exterior if shape.kind == "polygon" else LineString(ring)
+        inside = line.intersection(box(x0, y0, x1, y1))
+        p = nearest_points(inside if not inside.is_empty else line, Point(min(max(cx, x0), x1), min(max(cy, y0), y1)))[0]
+        return grid.tile_name_of(p.x, p.y)
+    return grid.tile_name(i, j)
+
+
+_ISLAND_TILES: set | None = None
+
+
+def _island_tiles() -> set:
+    global _ISLAND_TILES
+    if _ISLAND_TILES is None:
+        _ISLAND_TILES = set(grid.tiles_in_bbox(grid.ISLAND_BBOX))
+    return _ISLAND_TILES
 
 
 def localized(shape: Shape, ox: float, oy: float) -> Shape:

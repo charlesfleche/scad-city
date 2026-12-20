@@ -1,0 +1,5 @@
+# `uvx ninja -f jc.ninja` builds the Jacques-Cartier bridge (Montreal bank -> Ile Sainte-Helene, 3 x 1.7 km) into build/jc/.
+# The OSM layers come from the island tiles: build/osm/jc/ holds symlinks to build/osm/montreal/<tile>.json for the 4 tiles around the
+# bridge + t_ep08_np22, the tile that owns the St Lawrence polygon (`scad-city import --area jc`, then `select --keep-polygon`).
+area = jc
+include area.ninja

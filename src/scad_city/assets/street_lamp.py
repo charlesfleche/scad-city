@@ -86,7 +86,7 @@ class StreetLamp(AssetType):
         existing = [s.rings[0][0] for s in shapes_by_asset.get(self.name, [])]
         out = []
         for r in shapes_by_asset.get("road", []):
-            if r.params.get("highway") not in LAMP_ROADS:
+            if r.params.get("highway") not in LAMP_ROADS or r.params.get("bridge"):  # elevated decks are not on the ground
                 continue
             line = LineString(r.rings[0])
             off = float(r.params.get("width", 8)) / 2 + 1.1

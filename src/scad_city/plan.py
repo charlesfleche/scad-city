@@ -234,6 +234,9 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     for s in data.shapes:
         by_type[s.asset].append(s)
 
+    for t in types.values():
+        t.prepare(by_type)  # whole-element params (viaduct chains...), before the shapes are clipped per tile
+
     if data.boundary:
         extent_ring = data.boundary
     else:  # no /World/boundary: the fetched bbox

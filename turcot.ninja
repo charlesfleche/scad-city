@@ -1,0 +1,5 @@
+# `uvx ninja -f turcot.ninja` builds the Turcot interchange (A-15 / A-20 / A-720, the Lachine canal and the rail yards) into build/turcot/.
+# The OSM layers come from the island tiles: build/osm/turcot/ holds symlinks to build/osm/montreal/<tile>.json for the tiles around the
+# interchange + t_ep01_nm03, the tile that owns the Lachine canal polygon (`scad-city import --area turcot`, then `select --keep-polygon`).
+area = turcot
+include area.ninja

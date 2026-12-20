@@ -13,6 +13,7 @@ from .assets.base import AssetType
 # (module, class) in matching order
 BUILTIN = [
     ("water", "Water"),
+    ("shore", "Stream"),
     ("railway", "Railway"),
     ("road", "Road"),
     ("silo", "Silo"),
@@ -143,7 +144,7 @@ def source_files(t: AssetType) -> list[str]:
 
     common = ["assets/base.py", "assets/building.py", "mesh.py", "usdio.py", "palette.py", "util.py", "sheet.py", "assetgen.py"]
     if t.kind == "aggregate":  # the terrain code only matters to the aggregates
-        common += ["ground_ctx.py", "terrain.py"]
+        common += ["ground_ctx.py", "terrain.py", "assets/bridge.py", "assets/motorway.py", "assets/road.py"]
     here = Path(__file__).parent
     files = [str(here / c) for c in common]
     f = inspect.getsourcefile(type(t))

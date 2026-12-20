@@ -142,6 +142,10 @@ class AssetType:
         return [s for s in out if s]
 
     def generate(self, shapes_by_asset: dict[str, list[Shape]], seed) -> list[Shape]:
+    def prepare(self, by_type: dict[str, list[Shape]]) -> None:
+        """Plan-time hook, called once with the active shapes of every type (before they are clipped to tiles): derive
+        params that need whole, unclipped elements (e.g. which ends of a viaduct touch the ground). Mutate `shape.params`."""
+
         """Optionally invent extra shapes from the other layers (e.g. trees in parks). Called by
         `fetch`; the shapes are written to osm.usda as `gen_<asset>_<hash>` prims (deterministic),
         so they can be deselected like any OSM element. Give each one a stable `id`."""
