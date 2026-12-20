@@ -455,5 +455,21 @@ def sun_preview(stage, area, output, camera, count, width, fps):
         click.echo(f"{output}: {Path(output).stat().st_size / 1e6:.2f} MB")
 
 
+@main.command()
+@click.option("--bbox", default=None, help="south,west,north,east (default: the whole island)")
+@click.option("--step", default=10.0, show_default=True, help="Grid step, meters")
+@click.option("--force", is_flag=True, help="Download again even if build/dem/island.npy exists")
+def dem(bbox, step, force):
+    """Download the NRCan MRDEM-30 bare-earth DTM window of the island into build/dem/ (once)."""
+    from . import grid, terrain
+
+    if terrain.DEFAULT_PATH.exists() and not force:
+        click.echo(f"{terrain.DEFAULT_PATH}: cached (use --force to download again)")
+        return
+    out = terrain.download(_bbox(bbox) if bbox else grid.ISLAND_BBOX, step)
+    t = terrain.Terrain.load(out)
+    click.echo(f"{out}: {t.nx}x{t.ny} cells of {t.step:g} m, heights {t.data.min():.0f}..{t.data.max():.0f} m")
+
+
 if __name__ == "__main__":
     main()
