@@ -151,6 +151,12 @@ writes a `visibility.timeSamples` for each one on its `render/geo/lit_windows` p
   build/psc/scene/scene_animated.usda x.png
 ```
 
+**Lit street lamps.** `street_lamp` (globes, cobra lens) and the `streetlight_arm` variant of `utility_pole` also write a `/geo/lit_windows`
+mesh (a copy slightly larger than the visible globe, so no z-fighting; `Model.lit` in the asset code). These assets are instanced, and an `over`
+inside an instance is ignored. So `scad-city sun` writes the track once into `sun_lit.usda` (next to `sun.usda`) and adds one reference to
+it on each instance root (`render`), in `sun.usda`. All lamps of one variant still share a prototype, and `scene.usda` is unchanged.
+`lit_window_meshes` counts both kinds (303 in `psc`: 188 buildings, 115 lamps and poles).
+
 ## Cameras
 
 `plan` computes the cameras from scene data only (`src/scad_city/cameras.py`) and `scene` writes them under `/World/cameras`;

@@ -6,7 +6,7 @@ import math
 
 from shapely.geometry import LineString
 
-from ..mesh import Model
+from ..mesh import LIT_COLOR, Model
 from ..palette import hex_color, shade
 from .base import AssetType, Param, Part, Shape
 from .road import WIDTHS
@@ -59,6 +59,7 @@ class StreetLamp(AssetType):
             m.tube(pole, (0, 0.8, h + 0.05), (0, 1.7, h + 0.0), 0.06, 0.05, n=6, caps=False)
             m.box(hex_color("#b9bdc4"), -0.2, 0.2, 1.4, 2.2, h - 0.12, h + 0.08)
             m.box(glow, -0.15, 0.15, 1.5, 2.1, h - 0.16, h - 0.12)
+            m.lit.box(LIT_COLOR, -0.17, 0.17, 1.47, 2.13, h - 0.19, h - 0.12)  # lit lens (night, see sun.py)
         else:
             twin = variant == 2
             m.cyl(pole, 0, 0, 0.1, 0.08, h - 0.4, h - 0.2, n=6)
@@ -71,6 +72,7 @@ class StreetLamp(AssetType):
                 lx, ly = ax, ay * 0.95
                 m.cyl(pole, lx, ly, 0.13, 0.13, h - 0.55, h - 0.5, n=6)
                 m.blob(glow, (lx, ly, h - 0.22), 0.24, 0.24, 0.3, n=8, rings=3)  # globe
+                m.lit.blob(LIT_COLOR, (lx, ly, h - 0.22), 0.26, 0.26, 0.32, n=8, rings=3)  # lit globe (night)
                 m.cyl(pole, lx, ly, 0.28, 0.06, h - 0.02, h + 0.22, n=6)  # acorn cap
                 m.blob(pole, (lx, ly, h + 0.25), 0.07, n=6, rings=3)
             if not twin:  # top finial and banner arm

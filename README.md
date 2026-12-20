@@ -80,7 +80,7 @@ sunset on the summer solstice (`uvx ninja` renders this strip; `uvx ninja sun_gi
 
 ![Animated GIF: the test block from sunrise to sunset, the light color and angle change](docs/images/sun.gif)
 
-When the sun is lower than 6 degrees, the windows of buildings light up (a street at about 20:40, frame 1790 of 1,800):
+When the sun is lower than 6 degrees, the windows of buildings and the street lamps light up (a street at about 20:40, frame 1790 of 1,800):
 
 ![A street at dusk: warm lit windows in brick triplexes under a pink sky](docs/images/dusk-lit-windows.png)
 
@@ -335,7 +335,9 @@ over "World" { over "lights" {
 time metadata. `scene.usda` is untouched, so the static scene still works.
 
 Buildings also carry a `lit_windows` mesh (about 40% of the panes, one warm emissive material), invisible by default.
-`sun.usda` switches it on while the sun is lower than 6 degrees, one `over` per building (188 in `psc`):
+`sun.usda` switches it on while the sun is lower than 6 degrees, one `over` per building (188 in `psc`).
+Street lamps and `streetlight_arm` poles are instances, where an `over` inside the instance is ignored: each of them gets one extra
+reference to a small shared layer `sun_lit.usda` with the same track (115 in `psc`), so the prototypes stay shared. Example for a building:
 
 ```usda
 over "industrial" { over "way_342408796" { over "render" { over "geo" {
@@ -496,7 +498,7 @@ downscaled to 1200 px and palette-quantized.
   they cannot be deactivated one by one. Ground-level people, cats and squirrels are separate prims. No squirrels on
   roofs, no cats on back fences.
 - **Boats and ducks** are placed on the water polygons only; they do not move.
-- **Lit windows** are a visibility switch per building (dusk/dawn); there are no street lights that turn on.
+- **Lit windows and street lights** are a visibility switch (dusk/dawn). Only street lamps and the `streetlight_arm` pole have lit lamps; bus shelters, BIXI stations and shop signs do not.
 - **Data accuracy is OSM's.** Missing levels, heights, names or whole buildings show up as such; generated props
   (poles, parked cars, trees, backyards, boats) are plausible, not surveyed.
 - **Size:** the full area is about 3.9 M triangles and takes a while to build. The 1,800 sun frames are not rendered

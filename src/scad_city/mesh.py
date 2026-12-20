@@ -183,18 +183,26 @@ def _norm(a):
     return (a[0] / ln, a[1] / ln, a[2] / ln)
 
 
+LIT_COLOR = (1.0, 0.75, 0.35)
+
+
 class Model:
     """Collects small convex solids per color; `parts()` -> list[Part] for `tessellate`.
     All helpers take absolute coordinates (meters, z up); faces point outward."""
 
-    def __init__(self):
+    def __init__(self, _lit: bool = False):
         self.raws: dict[tuple, Raw] = {}
+        # `m.lit` takes the same helpers (pass LIT_COLOR): emissive night-light geometry, invisible by day
+        self.lit: Model | None = None if _lit else Model(True)
 
     def raw(self, color) -> Raw:
         return self.raws.setdefault(tuple(round(float(c), 3) for c in color), Raw())
 
     def parts(self) -> list[Part]:
-        return [Part(r, k) for k, r in self.raws.items() if r.t]
+        parts = [Part(r, k) for k, r in self.raws.items() if r.t]
+        if self.lit is not None:
+            parts += [Part(r, k, lit=True) for k, r in self.lit.raws.items() if r.t]
+        return parts
 
     def solid(self, color, pts, faces):
         """Convex solid: `faces` are index lists; winding is fixed to point away from the center."""

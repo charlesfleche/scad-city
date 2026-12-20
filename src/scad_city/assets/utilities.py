@@ -15,7 +15,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from shapely.prepared import prep
 
-from ..mesh import Model, Raw, _cross, _norm, _sub
+from ..mesh import LIT_COLOR, Model, Raw, _cross, _norm, _sub
 from ..palette import hex_color
 from ..util import make_rng
 from .base import AssetType, Param, Part, Shape
@@ -92,6 +92,7 @@ class UtilityPole(AssetType):
             m.bar(steel, (0.9, 0, H - 1.15), (1.9, 0, H - 1.0), 0.07, 0.07)
             m.box(hex_color("#b9bdc4"), 1.6, 2.4, -0.17, 0.17, H - 1.12, H - 0.9)  # cobra head
             m.box(hex_color("#ffe9a6"), 1.7, 2.3, -0.12, 0.12, H - 1.17, H - 1.12)
+            m.lit.box(LIT_COLOR, 1.65, 2.35, -0.14, 0.14, H - 1.2, H - 1.12)  # lit lens (night, see sun.py)
         # step bolts
         for i in range(3):
             m.box(steel, -0.05, 0.05, -0.17 if i % 2 else 0.12, -0.12 if i % 2 else 0.17, 2.6 + i * 0.8, 2.66 + i * 0.8)
