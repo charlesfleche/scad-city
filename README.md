@@ -95,7 +95,7 @@ flowchart TD
     C --> D["plan<br/>compose layers, randomize params,<br/>write params/**.json + build/AREA/scene.ninja"]
     D --> E["build123d assets<br/>one parametric model per footprint,<br/>one shared library per instanced type"]
     E --> F["tessellate<br/>.vN.usdc payload per variant<br/>+ interface .usda with the variant set"]
-    F --> G["one scene layer per tile<br/>(overs adding &lt;prim&gt;/render, + the tile proxy)"]
+    F --> G["one scene layer per tile<br/>(overs adding &lt;prim&gt;/render, one PointInstancer per prop type, + the tile proxy)"]
     G --> H["scene<br/>sublayer stack of the tiles + cameras + lights"]
     H --> I["usdrecord<br/>renders, contact sheets,<br/>sun animation"]
     C -. "hand edits in a text editor<br/>or usdview" .-> C
@@ -257,6 +257,7 @@ def Xform "World" { def Xform "tiles" {
             uniform token purpose = "render"                       # inherited by the `render` children, not by `guide`
             custom rel proxyPrim = </World/tiles/t_ep01_nm03/proxy>
             over "rel_5182708" { def Xform "render" ( ... ) { ... } }     # section 5
+            def PointInstancer "tree_instancer" { ... }                  # props: one instancer per tile and type
         }
         ...
         def Xform "proxy" {                                        # crude colored shapes, no payload
@@ -316,8 +317,8 @@ rebuild the file without the ninja graph.
 
 ### 5. A render prim: a reference plus a variant choice
 
-The tile layers add a `render` child under each OSM prim. For the Nordelec (in `build/psc/scene/tiles/t_ep01_nm03.usda`)
-and for a tree from the shared, instanced library (`tiles/t_ep01_nm02.usda`):
+The tile layers add a `render` child under each OSM building prim. For the Nordelec (in `build/psc/scene/tiles/t_ep01_nm03.usda`)
+and, for the props of the shared libraries, one PointInstancer per tile and type (`tiles/t_ep01_nm02.usda`):
 
 ```usda
 over "rel_5182708" {
@@ -330,16 +331,17 @@ over "rel_5182708" {
     }
 }
 
-over "node_2401023344" {
-    def Xform "render" (
-        instanceable = true                                              # the 482 trees of this layer share one prototype
-        add references = @../../assets/tree/tree.usda@
-        variants = { string variant = "round_large" }
-        customData = { dictionary scad_city = { dictionary params = { double angle = 157.53  double scale = 0.9 ... } } }
-    ) {
-        double xformOp:rotateZ = 157.53
-        float3 xformOp:scale = (0.9, 0.9, 0.9)
-        ...
+def PointInstancer "tree_instancer" {                                   # the 482 trees of a tile: ONE prim
+    point3f[] positions = [...]    quath[] orientations = [...]    float3[] scales = [...]
+    int[] protoIndices = [3, 0, 0, 5, ...]                             # variant of each tree
+    int64[] ids = [2401023344, ...]                                    # OSM node id (else a stable hash)
+    rel prototypes = [</World/tiles/t_ep01_nm02/vegetation/tree_instancer/prototypes/round_large>, ...]
+    def Scope "prototypes" {
+        def Xform "round_large" (
+            instanceable = true
+            add references = @../../assets/tree/tree.usda@
+            variants = { string variant = "round_large" }
+        ) {}
     }
 }
 ```
@@ -378,8 +380,8 @@ time metadata. `scene.usda` is untouched, so the static scene still works.
 
 Buildings also carry a `lit_windows` mesh (about 40% of the panes, one warm emissive material), invisible by default.
 `sun.usda` switches it on while the sun is lower than 6 degrees, one `over` per building (188 in `psc`).
-Street lamps and `streetlight_arm` poles are instances, where an `over` inside the instance is ignored: each of them gets one extra
-reference to a small shared layer `sun_lit.usda` with the same track (115 in `psc`), so the prototypes stay shared. Example for a building:
+Street lamps and `streetlight_arm` poles are PointInstancer points: the lit mesh is in their prototypes, which get the same `over`
+(one per variant and tile), so all lamps light together. Example for a building:
 
 ```usda
 over "industrial" { over "way_342408796" { over "render" { over "geo" {
@@ -477,6 +479,23 @@ vertex follows the terrain. Bridges are straight decks between their two banks. 
 
 ![Mont-Royal seen from downtown: the mountain park rising behind the grid of streets and buildings](docs/images/royal-mountain.png)
 
+### Towers, big boxes and the stadium
+
+Skyscrapers (glass curtain walls with spandrel bands, setback / pyramid / spire crowns, balcony bands, mapped
+`building:part` podiums), malls, warehouses, hangars, hospitals and universities, and the Olympic Stadium with its leaning
+tower have their own generators (`building_tower`, `building_large`, `stadium`, [reference](docs/REFERENCE.md#towers-large-buildings-stadium-cemeteries)).
+Cemeteries get instanced headstones, crosses, obelisks and mausoleums.
+
+| | |
+|---|---|
+| ![Downtown Montreal towers: blue and teal curtain walls, stepped crowns, a pyramid roof](docs/images/downtown-towers.png) | ![The Olympic Stadium: ribbed concrete bowl, white fabric roof and the leaning tower, in Olympic Park](docs/images/olympic-stadium.png) |
+| `downtown` area (Ville-Marie, `uvx ninja -f downtown.ninja`): 111 towers from the OSM heights. | `olympic` area: `stadium` + `olympic_tower`, hospital and sports halls as `building_large`. |
+| ![Tower variants](docs/images/sheet-towers.png) | ![Large building variants](docs/images/sheet-large.png) |
+| `building_tower` contact sheet | `building_large`: big box, mall, warehouse, sawtooth factory, hangar, hospital, university || ![Notre-Dame-des-Neiges cemetery on Mont-Royal: rows of instanced headstones, crosses, obelisks and a mausoleum](docs/images/cemetery.png) | |
+| `gravestone` scatter on `landuse=cemetery` (`mountain` area): one instanced library, rows along the polygon. | |
+
+
+
 ```sh
 uv run scad-city dem                            # the terrain, once (also run by ninja)
 uvx ninja -f royal.ninja                        # -> build/royal/ (scenes/royal/ was imported from an Overpass download)
@@ -485,6 +504,50 @@ uvx ninja -f royal.ninja                        # -> build/royal/ (scenes/royal/
 The details (levels, draping, plinths, decks, proxies, cameras) are in [`docs/DESIGN.md`](docs/DESIGN.md#terrain).
 
 ### Edit the selection
+
+### Montrealers
+
+Small critters are placed **by neighbourhood**: hand-drawn polygons and anchor points (lat/lon, documented in
+`src/scad_city/data/montreal_zones.json`, read by `assets/zones.py`) say where a community is found, and the generators
+decide the rest from the OSM streets: sidewalks, paths and open ground, never inside a building, a carriageway or water.
+Each one is an ordinary instanced library asset with named variants.
+
+| type | where | variants |
+|---|---|---|
+| `bike_rider` | cycleways, `cycleway=*` lanes, a few on every street (right-hand side, along the street) | commuter, bixi_rider, courier, kid_on_bike, roadie, cargo_parent |
+| `city_truck` | STM buses at bus stops and on busy streets, food trucks at the Tam-Tams and the Old Port, dump and tow trucks | food_truck_*, dump_truck_*, stm_bus, tow_truck |
+| `caleche` | queues at Place d'Armes and Place Jacques-Cartier | black or chestnut horse |
+| `busker` | the Tam-Tams drum circle by the Cartier monument, Mont-Royal belvederes and park paths | djembe, conga, bongo, dancer, guitarist, violinist |
+| `hasidic` | Outremont sidewalks (avenue Bernard / Van Horne / Hutchison): families walking in traditional dress | men, women, a stroller, boy, girl, father and son |
+| `french_plateau` | Le Plateau-Mont-Royal sidewalks: marinière, beret and baguette | four variants |
+| `bohemian` | around Bâtiment 7, Pointe-Saint-Charles | hippies (flowers, tie-dye, beads), punks (mohawks, plaid, dog) |
+| `tourist` | Old Montreal and the Old Port, plus hot spots on the squares | camera, backpack and map, selfie stick, fanny pack, family, guide with a flag |
+
+![The Montrealers contact sheets](docs/images/montrealers-sheets.png)
+
+![Hippies and punks in front of Bâtiment 7](docs/images/montrealers-batiment7.png)
+
+Test areas: `b7.ninja` (Bâtiment 7 corner, hippies and punks); `build/osm/plateau`, `outremont`, `oldmtl` are tile folders
+(symlinks into `build/osm/montreal/`) imported with `scad-city import --area <name>`. Note that Bâtiment 7 lies just east of
+### Motorways, viaducts and river bridges
+
+Elevated roads and rails are decks whose height is a smooth field over the terrain (a 4.5 % ramp up from the ground
+contacts of the whole chain of elevated ways, level over the water), with parapets and piers down to the terrain or the
+river bed. Over water the deck takes a named structure: truss, cantilever (the green Jacques-Cartier bridge), arch,
+cable-stayed, box girder. Motorways at grade get lane marks and a Jersey barrier on the median side; natural banks get
+riprap, canals keep their stone walls; `waterway=stream` is a draped channel. Details in
+[`docs/REFERENCE.md`](docs/REFERENCE.md#motorways-bridges-banks-and-streams).
+
+![The Jacques-Cartier bridge over the St Lawrence: a green cantilever truss on piers in the river, approach viaducts on the banks](docs/images/jc-bridge.png)
+
+```sh
+uvx ninja -f jc.ninja       # the bridge (scenes/jc/ imported from the island tiles, see the comment in jc.ninja)
+uvx ninja -f turcot.ninja   # the Turcot interchange: viaducts, ramps, the Lachine canal, the rail yards
+```
+
+### Edit the selection
+
+the `psc-full` selection polygon, so `psc-full` has none of them.
 
 ```sh
 uv run scad-city select --area psc --deactivate way_47175603       # prim name, OSM id (way/123) or full path
@@ -500,13 +563,13 @@ Or edit `scenes/psc/scene.usda` in a text editor, or deactivate prims in `usdvie
 
 ### Switch a variant live
 
-In `usdview`, select a tree's `render` prim (for example `/World/tiles/t_ep01_nm02/vegetation/node_2401023344/render`) and change its
-`variant` variant set in the Metadata/Composition panel. From Python, with the `usd-core` that `uv` installed:
+In `usdview`, select a prototype of a tile's instancer (for example `/World/tiles/t_ep01_nm02/vegetation/tree_instancer/prototypes/round_large`)
+and change its `variant` variant set in the Metadata/Composition panel: it changes every tree of that variant in the tile. From Python, with the `usd-core` that `uv` installed:
 
 ```python
 from pxr import Usd
 stage = Usd.Stage.Open("build/psc/scene/scene.usda")
-vs = stage.GetPrimAtPath("/World/tiles/t_ep01_nm02/vegetation/node_2401023344/render").GetVariantSets().GetVariantSet("variant")
+vs = stage.GetPrimAtPath("/World/tiles/t_ep01_nm02/vegetation/tree_instancer/prototypes/round_large").GetVariantSets().GetVariantSet("variant")
 print(vs.GetVariantNames()); vs.SetVariantSelection("conifer_tall")   # session layer only; stage.Export(...) to keep it
 ```
 

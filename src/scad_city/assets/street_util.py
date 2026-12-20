@@ -28,7 +28,7 @@ def road_lines(shapes_by_asset):
     out = []
     for r in shapes_by_asset.get("road", []):
         hw = r.params.get("highway")
-        if r.kind != "polyline" or hw not in WIDTHS or hw in NO_SIDEWALK or hw == "service":
+        if r.kind != "polyline" or hw not in WIDTHS or hw in NO_SIDEWALK or hw == "service" or r.params.get("bridge"):
             continue
         line = LineString(r.rings[0])
         if line.length > 3:

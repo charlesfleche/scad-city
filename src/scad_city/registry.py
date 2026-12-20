@@ -13,14 +13,20 @@ from .assets.base import AssetType
 # (module, class) in matching order
 BUILTIN = [
     ("water", "Water"),
+    ("shore", "Stream"),
     ("railway", "Railway"),
     ("road", "Road"),
     ("silo", "Silo"),
+    ("stadium", "Stadium"),
+    ("stadium", "OlympicTower"),
+    ("building_tower", "BuildingTower"),
+    ("building_large", "BuildingLarge"),
     ("building_civic", "CivicBuilding"),
     ("building_industrial", "IndustrialBuilding"),
     ("building_commercial", "CommercialBuilding"),
     ("building_residential", "ResidentialBuilding"),
     ("tree", "Tree"),
+    ("cemetery", "Gravestone"),
     ("street_lamp", "StreetLamp"),
     ("bench", "Bench"),
     ("furniture", "PostBox"),
@@ -82,6 +88,15 @@ BUILTIN = [
     ("garden", "GrassTuft"),
     ("garden", "FlowerPatch"),
     ("garden", "YardTree"),
+    # Montreal critters, placed by neighbourhood (data/montreal_zones.json)
+    ("cyclists", "BikeRider"),
+    ("trucks", "CityTruck"),
+    ("trucks", "Caleche"),
+    ("people_montreal", "Busker"),
+    ("people_montreal", "Hasidic"),
+    ("people_montreal", "FrenchPlateau"),
+    ("people_montreal", "Bohemian"),
+    ("people_montreal", "Tourist"),
     ("garden", "GardenShed"),
     ("garden", "Clothesline"),
     ("garden", "PatioSet"),
@@ -129,7 +144,7 @@ def source_files(t: AssetType) -> list[str]:
 
     common = ["assets/base.py", "assets/building.py", "mesh.py", "usdio.py", "palette.py", "util.py", "sheet.py", "assetgen.py"]
     if t.kind == "aggregate":  # the terrain code only matters to the aggregates
-        common += ["ground_ctx.py", "terrain.py"]
+        common += ["ground_ctx.py", "terrain.py", "assets/bridge.py", "assets/motorway.py", "assets/road.py"]
     here = Path(__file__).parent
     files = [str(here / c) for c in common]
     f = inspect.getsourcefile(type(t))

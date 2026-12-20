@@ -220,29 +220,14 @@ def build_sun_layer(out: str | Path, lat: float, lon: float, date: dt.date, dura
         k_int.Set(float(base_sky * look["sky_power"]), tc)
     n_lit = 0
     if scene and Path(scene).exists():
-        lit_layer = out.with_name(out.stem + "_lit.usda")
         for p in st.Traverse():
             if p.GetName() == "lit_windows":  # buildings: lit windows live in the asset payloads, one track per building
                 _lit_track(stage.OverridePrim(p.GetPath()), lit_states)
                 n_lit += 1
-            elif p.IsInstance() and p.GetPrototype().GetPrimAtPath(p.GetPrototype().GetPath().AppendPath("geo/lit_windows")):
-                # instanced assets (street lamps, ...): overs inside an instance are ignored, so every instance
-                # root gets one extra reference to a small shared layer holding the track for geo/lit_windows;
-                # the prototype is still shared by all instances of a variant
-                stage.OverridePrim(p.GetPath()).GetReferences().AddReference(f"./{lit_layer.name}")
-                n_lit += 1
-        if n_lit:
-            # the references above may already have opened an older sun_lit.usda: reuse and clear it
-            lay = Sdf.Layer.FindOrOpen(str(lit_layer))
-            if lay:
-                lay.Clear()
-            else:
-                lay = Sdf.Layer.CreateNew(str(lit_layer))
-            ls = Usd.Stage.Open(lay)
-            root = UsdGeom.Xform.Define(ls, "/lit")
-            ls.SetDefaultPrim(root.GetPrim())
-            _lit_track(ls.OverridePrim("/lit/geo/lit_windows"), lit_states)
-            ls.GetRootLayer().Save()
+        # street lamps and poles: the lit mesh is in the (non-instanceable) prototypes of their PointInstancers,
+        # so the branch above lights every lamp of a variant together
+        stale = out.with_name(out.stem + "_lit.usda")  # older builds used a per-instance reference layer
+        stale.unlink(missing_ok=True)
     tz, tzname = local_name(lon)
     info = {"date": str(date), "lat": lat, "lon": lon, "frames": n, "fps": fps,
             "sunrise_utc": rise.isoformat(), "sunset_utc": sset.isoformat(), "timezone": tzname,

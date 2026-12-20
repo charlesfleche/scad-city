@@ -1,0 +1,3 @@
+# `uvx ninja -f b7.ninja` builds the Batiment 7 corner of Pointe-Saint-Charles (hippies and punks test area) into build/b7/.
+area = b7
+include area.ninja

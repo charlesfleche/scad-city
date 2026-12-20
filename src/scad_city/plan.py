@@ -19,7 +19,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import nearest_points, unary_union
 
-from . import grid, ground_ctx, guide, proxy, registry, terrain as terrain_mod
+from . import grid, ground_ctx, guide, proxy, registry, terrain as terrain_mod, usdio
 from .assets.base import Shape
 from .assets.ground import CANAL_BED, GREEN, LANDUSE_COLORS
 from .geo import Projection
@@ -234,6 +234,9 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     for s in data.shapes:
         by_type[s.asset].append(s)
 
+    for t in types.values():
+        t.prepare(by_type)  # whole-element params (viaduct chains...), before the shapes are clipped per tile
+
     if data.boundary:
         extent_ring = data.boundary
     else:  # no /World/boundary: the fetched bbox
@@ -258,7 +261,7 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     if rect[0] > 1.6 * rect[1]:
         center = [rc.x, rc.y]
     tile_pieces = area_tiles(cull)
-    tb = {t: {"items": [], "outs": [], "buildings": []} for t in tile_pieces}
+    tb = {t: {"items": [], "instancers": [], "outs": [], "buildings": []} for t in tile_pieces}
 
     # selection (deactivation) already happened in the USD layer; aggregates are clipped per tile below,
     # and to the boundary here (what drop_in_water and the cameras look at)
@@ -412,26 +415,56 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
             write_json_if_changed(sp, lib)
             add_edge("library", sp, name, t.variant_count)
             lib_outs[name] = str(tdir / f"{name}.usda")
+            per_pts: dict[str, list[tuple]] = defaultdict(list)
             for s in shapes:
                 tile = tile_of_shape(s)
                 if tile is None:
                     continue
                 tile_libs[tile].add(name)
+                if getattr(t, "unique", False):
+                    # a hand-placed landmark (scenes/placements.usda): ONE render prim under its own prim, not a
+                    # PointInstancer, so the artist can load / unload / move it by name; city:z = absolute height
+                    ox, oy = grid.origin_of_name(tile)
+                    sp_ = dict(s.params)
+                    forced, zabs = sp_.pop("variant", None), sp_.pop("z", None)
+                    p = t.randomize(sp_, make_rng(seed, name, s.id))
+                    vi = _variant_index(forced, vnames, 0)
+                    gz = float(zabs) if zabs is not None else ground_z(*s.rings[0][0])
+                    if getattr(t, "view", None):
+                        landmark_camera(t, s.prim, *s.rings[0][0], gz, float(p.get("angle", 0.0)))
+                    tb[tile]["items"].append({
+                        "layer": t.layer, "path": f"{s.prim}/render", "asset": str(tdir / f"{name}.usda"),
+                        "variant": vnames[vi], "position": [_r(s.rings[0][0][0] - ox), _r(s.rings[0][0][1] - oy), _r(gz)],
+                        "angle": float(p.get("angle", 0.0)), "scale": float(p.get("scale", 1.0)), "type": name,
+                        "meta": {"id": s.id, "variant_index": vi}})
+                    continue
                 rng = make_rng(seed, name, s.id)
                 sp_ = dict(s.params)
                 forced = sp_.pop("variant", None)
                 p = t.randomize(sp_, rng)
-                vi = rng.randrange(t.variant_count)
-                vi = _variant_index(forced, vnames, vi)
-                # the OSM prim already sits at the point (its Xform translate): `render` carries the placement
-                # params and the height of the terrain under the anchor
+                vi = _variant_index(forced, vnames, rng.randrange(t.variant_count))
                 gz = ground_z(*s.rings[0][0], on_water=t.on_water)
-                tb[tile]["items"].append({
-                    "layer": t.layer, "path": f"{s.prim}/render", "asset": str(tdir / f"{name}.usda"),
-                    "position": [0, 0, _r(gz)] if gz else None,
-                    "variant": vnames[vi], "angle": p.get("angle", 0.0), "scale": p.get("scale", 1.0),
-                    "instanceable": True, "type": name,
-                    "meta": {"id": s.id, "params": p, "variant_index": vi}})
+                per_pts[tile].append((s, vi, p, gz))
+            # ONE PointInstancer per tile and type: a prototype per variant used, `ids` = stable integer per point
+            for tile, pts in per_pts.items():
+                ox, oy = grid.origin_of_name(tile)
+                used = sorted({vi for _, vi, _, _ in pts})
+                seen: set[int] = set()
+                ids, positions = [], []
+                for s, vi, p, gz in pts:
+                    pid = usdio.point_id(s.id)
+                    while pid in seen:
+                        pid += 1
+                    seen.add(pid)
+                    ids.append(pid)
+                    positions.append([_r(s.rings[0][0][0] - ox), _r(s.rings[0][0][1] - oy), _r(gz)])
+                tb[tile]["instancers"].append({
+                    "layer": t.layer, "type": name, "name": f"{name}_instancer", "asset": str(tdir / f"{name}.usda"),
+                    "variants": [vnames[v] for v in used], "variant_indices": used,
+                    "proto": [used.index(vi) for _, vi, _, _ in pts],
+                    "positions": positions, "ids": ids, "osm_ids": [s.id for s, *_ in pts],
+                    "angles": [float(p.get("angle", 0.0)) for _, _, p, _ in pts],
+                    "scales": [float(p.get("scale", 1.0)) for _, _, p, _ in pts]})
         else:  # footprint
             used: dict[str, set[str]] = defaultdict(set)
             batches: dict[tuple[str, int], list[tuple[str, str, int]]] = defaultdict(list)
@@ -461,7 +494,7 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                     sp_ = dict(s.params)
                     forced = sp_.pop("variant", None)
                     params = t.randomize(sp_, rng)
-                    vi = _variant_index(forced, vnames, rng.randrange(t.variant_count))
+                    vi = _variant_index(forced, vnames, t.default_variant(sp_, rng))
                     params["footprint"] = _rings([list(rel_poly.exterior.coords)[:-1]]
                                                  + [list(r.coords)[:-1] for r in rel_poly.interiors])
                     if name.startswith("building"):
@@ -528,7 +561,8 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                     px["green"].append({"rings": _rings([list(g.exterior.coords)[:-1]] + [list(r.coords)[:-1] for r in g.interiors]),
                                         "c": col})
         mp = build / "params" / "tiles" / f"{tile}.json"
-        write_json_if_changed(mp, {"tile": tile, "seed": seed, "items": tb[tile]["items"], "proxy": px})
+        write_json_if_changed(mp, {"tile": tile, "seed": seed, "items": tb[tile]["items"],
+                                "instancers": tb[tile]["instancers"], "proxy": px})
         lf = build / "scene" / "tiles" / f"{tile}.usda"
         layer_files.append(str(lf))
         tile_outs = tb[tile]["outs"] + [lib_outs[n] for n in sorted(tile_libs[tile])]

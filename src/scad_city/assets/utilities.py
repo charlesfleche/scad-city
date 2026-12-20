@@ -108,7 +108,7 @@ class UtilityPole(AssetType):
         out = []
         for r in shapes_by_asset.get("road", []):
             hw = r.params.get("highway")
-            if r.kind != "polyline":
+            if r.kind != "polyline" or r.params.get("bridge"):  # no poles on an elevated deck
                 continue
             alley = hw == "service" and r.params.get("service") != "parking_aisle"
             if hw not in CITY_STREETS and not alley:

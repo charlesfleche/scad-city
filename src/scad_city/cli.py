@@ -246,8 +246,10 @@ def tile(manifest, output):
     from .assetgen import argv
 
     m = json.loads(Path(manifest).read_text())
+    inst = m.get("instancers", [])
     usdio.write_tile_layer(output, m["tile"], m["items"], m.get("proxy"),
-                           {"command": argv(), "tile": m["tile"], "seed": m["seed"], "count": len(m["items"])})
+                           {"command": argv(), "tile": m["tile"], "seed": m["seed"],
+                            "count": len(m["items"]) + sum(len(i["ids"]) for i in inst)}, inst)
 
 
 @main.command()

@@ -127,9 +127,9 @@ drawing both). `usdrecord` renders `default` and what `--purposes` adds: `scad-c
    in island coordinates (tile origin added to their tile-local points, their own Xform stays identity); a point's
    position is its composed Xform translate. Everything is then split per tile (see above).
 4. **Final scene** `build/<area>/scene/scene.usda` sublayers the generated tile layers (strongest) then the
-   selection layer (relative path, which pulls osm in): OSM prims stay (inactive stay inactive, so
-   deactivating in the selection layer removes the render geometry even before re-planning) and the
-   generated tile layers add `<prim>/render` on the same paths.
+   selection layer (relative path, which pulls osm in): OSM prims stay (inactive stay inactive: a deactivated
+   building loses its render geometry even before re-planning) and the generated tile layers add `<prim>/render` on
+   the same paths. Instanced point props are not prims of their own any more, see "Point instancers" below.
 
 ## Asset types (plugin interface)
 
@@ -177,8 +177,8 @@ class AssetType:
     Variants = alternative procedural styles on the same footprint
     (palette, window pattern, roof details). Height from OSM stays fixed.
   - **instanced**: a shared library asset with N variants (trees, lamps, benches).
-    Each point's `render` prim references the library, `instanceable = true`,
-    with a randomly chosen variant selection (by name); switch it live via the variant set.
+    All points of a type in a tile are ONE `UsdGeom.PointInstancer` (see "Point instancers"); each used variant
+    is a prototype referencing the library with a `variant` selection (by name).
   - **aggregate**: all shapes of the layer merged in one mesh asset (roads, landuse,
     water, railway). Variants optional (variant_count = 1).
 - First-match wins in registry order; an OSM element is handled by at most one type.
@@ -216,14 +216,47 @@ build/<area>/assets/<type>/<tile>/<key>.usda   # interface layer, defaultPrim = 
   def Xform "<key>" (kind = "component", variantSets = "variant")
       variant "<name>": def Xform "geo" (payload = @./<key>.vN.usdc@)   # name e.g. "conifer_tall", N = index
 build/<area>/assets/<type>/<tile>/<key>.vN.usdc # geometry, defaultPrim "geo"
-build/<area>/scene/tiles/<tile>.usda          # tile + layer prims, `render` children referencing assets, tile `proxy`
+build/<area>/scene/tiles/<tile>.usda          # tile + layer prims, `render` children referencing assets, point instancers, tile `proxy`
 build/<area>/scene/scene.usda                  # sublayers: tile layers, selection layer; camera(s), lights
 ```
 
-Render prims (`/World/tiles/<tile>/<layer>/<name>/render`, aggregates: `/World/tiles/<tile>/<layer>/render`, a tile cut by a
+Render prims (footprints: `/World/tiles/<tile>/<layer>/<name>/render`, aggregates: `/World/tiles/<tile>/<layer>/render`, a tile cut by a
 disjoint boundary has `render_1`...) reference the asset,
-set the `variant` selection (a name) chosen at plan time and (instanced types) are `instanceable`; they carry `customData["scad_city"]`
+set the `variant` selection (a name) chosen at plan time; they carry `customData["scad_city"]`
 with the OSM id and params. Footprint types are batched, several assets per ninja edge.
+
+### Point instancers
+
+At island scale (1,400 tiles) millions of individually referenced props make opening and traversing the stage slow, so the
+`instanced` types (trees, bushes, lamps, poles, furniture, signs, cars, people, animals, boats, garden props...) are not
+prims per point. Every tile layer holds ONE `UsdGeom.PointInstancer` per tile and type:
+
+```usda
+def Xform "street_furniture" { uniform token purpose = "render"
+    def PointInstancer "street_lamp_instancer" {              # /World/tiles/<tile>/<layer>/<type>_instancer
+        point3f[] positions = [...]  quath[] orientations = [...]  float3[] scales = [...]   # tile-local, terrain height included
+        int[] protoIndices = [0, 1, 1, 0, ...]                 # the variant of each point
+        int64[] ids = [4382913, 1125899907163417, ...]         # node id, else 2^50 + hash of the generated id (usdio.point_id)
+        custom string[] city:osmIds = ["node/4382913", "gen/street_lamp/ab12..", ...]
+        rel prototypes = [</.../prototypes/heritage_acorn>, </.../prototypes/cobra_head>]
+        def Scope "prototypes" {
+            def Xform "heritage_acorn" ( instanceable = false; references = @.../street_lamp.usda@ ; variants = {variant = "heritage_acorn"} ) {}
+            ...
+```
+
+Only the variants used in the tile get a prototype. Prototypes keep the library payloads (an unloaded tile shows its proxy,
+loading it shows the instancers) and are `instanceable` so tiles share the composed prototypes, except the ones with a `/geo/lit_windows`
+mesh (street lamps, `streetlight_arm` poles): there the sun layer overrides the visibility of the prototype itself, so all lamps of a
+variant light together (no more `sun_lit.usda`). Power lines and service drops, buildings, roads, water, terrain and landmarks stay individual prims.
+
+The OSM layer still has one lightweight prim per OSM point (`city:` attributes, position, a guide `Sphere`: ONE prim, not an Xform
+plus a guide mesh; older imports have both), because it is the source `plan` reads and what `select` edits. Selection of a point:
+- `--deactivate`, `--keep-polygon`, `--set variant=...`/`height=...` act on that prim as before and take effect at the next **plan**,
+  which drops the point (the simplest non-destructive route: the selection layer stays the record, the instancer is regenerated).
+- Without re-planning, hide or remove a single point directly in the selection layer on the instancer path with its `ids` entry:
+  `over "tree_instancer" { int64[] invisibleIds = [123] }` or metadata `inactiveIds = [123]`. These survive a re-plan
+  (the generated tile layer never authors them; they stay valid while the point keeps its id).
+- `stats` counts prototype triangles x active points per instancer (`usdio.triangle_counts`).
 
 Buildings add a second mesh, `/geo/lit_windows`: some window panes (about 40%) as an emissive, `invisible` mesh with one
 `UsdPreviewSurface` material, the only material in the scene. `sun.py` writes `visibility.timeSamples` for it into
@@ -313,7 +346,7 @@ the asset process (draping). Without `build/dem/island.npy` the plan warns and t
 5. **Decks.** A road over water gets a straight deck (`road.Deck`): the height of a point is interpolated along the
    road from the *raw* (not flattened) terrain 3 m beyond each end of the water crossing, never lower than the quay.
    OSM `bridge=yes` / `layer>0` ways (param `bridge`) are one straight deck between the terrain at their two ends.
-6. **Placed assets.** Instanced props: `render` carries `translate z = height(anchor)` (a prop on a bridge stands above
+6. **Placed assets.** Instanced props: the instancer `positions` carry `z = height(anchor)` (a prop on a bridge stands above
    the water level). Footprint assets (buildings, substations...): the floor is the highest terrain height along the
    outline, and a plinth (`plinth` in the spec, foundation walls from the floor down to the lowest height, built in
    the asset by `assetgen.plinth_parts`) hides the slope.

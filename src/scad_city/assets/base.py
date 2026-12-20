@@ -141,6 +141,10 @@ class AssetType:
             out.append(shape_from_geom(g, self.geometry, params, sid, self.name))
         return [s for s in out if s]
 
+    def prepare(self, by_type: dict[str, list[Shape]]) -> None:
+        """Plan-time hook, called once with the active shapes of every type (before they are clipped to tiles): derive
+        params that need whole, unclipped elements (e.g. which ends of a viaduct touch the ground). Mutate `shape.params`."""
+
     def generate(self, shapes_by_asset: dict[str, list[Shape]], seed) -> list[Shape]:
         """Optionally invent extra shapes from the other layers (e.g. trees in parks). Called by
         `fetch`; the shapes are written to osm.usda as `gen_<asset>_<hash>` prims (deterministic),
@@ -157,6 +161,10 @@ class AssetType:
             else:
                 out[p.name] = p.random(rng)
         return out
+
+    def default_variant(self, osm_params: dict, rng: random.Random) -> int:
+        """Variant index drawn by `plan` when no `city:variant` forces one (override to follow OSM tags)."""
+        return rng.randrange(self.variant_count)
 
     def build(self, params: dict, variant: int, rng: random.Random) -> list[Part]:
         """Footprint/instanced types: geometry centred on the origin (z up)."""

@@ -12,7 +12,7 @@ Contents: [Selecting by hand](#selecting-by-hand-non-destructive) ·
 
 ## Selecting by hand (non-destructive)
 
-Open `scenes/psc/scene.usda` in `usdview`: every OSM element is a flat polygon with purpose `guide`,
+Open `scenes/psc/scene.usda` in `usdview`: every OSM element is a flat polygon (points: a small sphere) with purpose `guide`,
 which is hidden by default: enable **Display > Display Purposes > Guide** to see the flat map.
 (`scad-city render STAGE -o x.png --guides` renders guides too.) The final scene
 `build/psc/scene/scene.usda` shows the generated geometry; its guides are still there but hidden.
@@ -40,6 +40,31 @@ also writes `/World/boundary`, the polygon the diorama slab follows and the road
 railway are clipped to. Re-running `import` only rewrites the OSM layers (`osm.usda` + `osm/<tile>.usdc`); your selection layer stays.
 
 Tests (offline, a few seconds): `uv run pytest`.
+
+## Motorways, bridges, banks and streams
+
+All in the `road` / `railway` / `water` aggregates (helper modules `assets/motorway.py`, `assets/bridge.py`), plus the `stream` type.
+
+- **Motorways at grade** (`highway=motorway|trunk|*_link`, `tunnel=yes` is not drawn): carriageway of `lanes` x 3.6 m + shoulders
+  (params `lanes`, `oneway`, `cut`), lane dashes, white/yellow edge lines, a Jersey barrier on the median side of every one-way
+  carriageway, concrete parapets both sides in a cutting (`cutting=yes` or `layer<0`; the terrain is not cut, the parapets only mark the trench).
+- **Decks** (on the terrain only; `bridge=yes` or motorway `layer>0`, classes motorway..tertiary, paths and rail): a slab (asphalt top, concrete
+  edge and underside), Jersey parapets (motorway) or sidewalks + railings, piers down to the terrain / river bed, lane marks. The deck height is
+  a smooth *lift field*: terrain + `H` x smoothstep(distance to the nearest ground contact / ramp), 4.5 % grade. `Road.prepare` (a plan-time
+  hook, `AssetType.prepare`) computes per chain of elevated ways the ground contacts, `H` (5.4 m x layer over land, 4.5 + 0.025 x crossing over
+  water, named bridges below), the water spans and the joint piers from the whole, unclipped ways and stores them in the shape params, so every
+  tile that clips a bridge builds the same deck, piers and trusses.
+- **River bridges** (param `structure`, from `bridge:structure` or the name): `girder` (default, piers every 34 m), `box`, `truss`, `cantilever`
+  (Jacques-Cartier, green, deepest over the piers), `arch` (Honore-Mercier, Concorde), `cable` (Champlain: tower + stay fans), applied to the
+  part of the deck over water; piers stand in the water.
+- **Banks** (`water` param = OSM `water=*`/`waterway`): `canal basin lock reservoir` keep the stone quay walls, rivers/lakes/ponds get an earth
+  bank with riprap rocks (<= 650 per body and tile). Huge polygons (the St Lawrence) are owned by the tile of their outline nearest to the island
+  box (`guide.owner_tile`), and clipped per tile by `plan`.
+- **`stream`** (layer `waterways`): `waterway=stream|ditch|drain` as a draped channel ribbon in an earth bank, cut where water polygons start.
+- **Roundabouts** (`junction=roundabout` rings): kerb ring and grass island.
+- Not modelled: tunnels and their portals, real trench cuts, overhead signs, bus lanes, cars/poles on decks (skipped on `bridge` roads).
+- Test areas: `uvx ninja -f turcot.ninja` (Turcot interchange, Lachine canal) and `-f jc.ninja` (Jacques-Cartier bridge): `scad-city import` reads
+  symlinks to the island tiles in `build/osm/<area>/` (plus the tile that owns the big water polygon), then `select --keep-polygon`.
 
 ## Hand-added prims (example: the Allez Up silos)
 
@@ -80,6 +105,29 @@ Types found with `scad-city analyze`; every one has named variants (`scad-city a
 
 Not modelled: `highway=crossing` nodes (the road aggregate draws zebras from `footway=crossing` lines),
 `man_made=surveillance`, `railway=switch`, entrances, kerbs, routes, restrictions, boundaries.
+
+## Towers, large buildings, stadium, cemeteries
+
+Four building types take the elements the generic ones would flatten (they come before `building_civic` in the
+registry, so they claim them first; `scad-city analyze` shows the split). Footprint types: one asset per OSM shape,
+named variants share the footprint.
+
+| type (layer) | selector | variants | notes |
+|---|---|---|---|
+| `building_tower` (`towers`) | `building=*` with `height` >= 30 m or `building:levels` >= 10 (not churches, silos, stadium) | `office_blue_curtain_wall`, `office_teal_setback_crown`, `office_bronze_spire`, `office_pyramid_crown`, `office_precast_grid`, `office_art_deco_stepped`, `residential_balcony_bands`, `residential_midrise_slab`, `hotel_ribbon_windows` | params `height`, `levels`, `use` (office, residential, hotel, institution: from the OSM class; the default variant follows it), `parts` |
+| `building_large` (`large`) | retail / mall / warehouse / industrial / hangar / `building=yes` footprints >= 8 000 m2 (12 000 for `yes`); hospital, university, college >= 2 500 m2. Smaller ones are handed back to the usual type by `to_guide` | `big_box_retail`, `shopping_mall_skylights`, `distribution_warehouse_docks`, `factory_sawtooth_roof`, `hangar_barrel_roof`, `hospital_brick_wings`, `university_stone_hall` | param `kind`; rooftop units, dock doors, sign bands: a few quads per wall, bounded grid of roof units, so huge footprints stay at 1-4k triangles |
+| `stadium` (`large`) | `building=stadium` (Stade olympique by name or OSM way 108505523) | `olympic_bowl`, `open_bowl`, `arena_dome` | param `style` |
+| `olympic_tower` (`large`) | the building named *Tour de Montréal* | `leaning_concrete_mast` | inclined 165 m mast + cable fan; `lean` (deg) points at the stadium, set while the OSM layer is built |
+| `gravestone` (`cemetery`) | generated on every `landuse=cemetery` polygon | `rounded_headstone`, `cross_stone`, `obelisk`, `flat_slab`, `granite_stele`, `mausoleum` | instanced library: rows along the long axis of the polygon, off roads and buildings, at most 20 000 per cemetery |
+
+`building:part` outlines are used when they describe the tower: `to_guide` stores the (up to 10) parts inside the
+outline in the `city:parts` string param (`[min_height, height, ring]`, relative to the footprint centroid) and
+`build` stacks them as volumes (Place Victoria's podium + tower, BMO's stepped pyramid) when they cover half of the
+outline and the tallest reaches 80 % of its height; otherwise the outline is extruded. A type may also pick its default variant from OSM
+tags: override `AssetType.default_variant(osm_params, rng)` (`plan` calls it unless `city:variant` forces one).
+Contact sheets: `scad-city sheet building_tower|building_large|stadium|gravestone`. Test areas: `downtown.ninja`
+(Ville-Marie, 172 towers), `olympic.ninja` (Olympic Park), `mountain.ninja` (Mont-Royal and Notre-Dame-des-Neiges cemeteries); each
+imports a few tiles of `build/osm/montreal/` through a folder of symlinks (`build/osm/<area>/t_*.json`) and is cropped with `select --keep-polygon`.
 
 ## Life: cars, trucks, people, squirrels, cats, boats, ducks (not in OpenStreetMap)
 
@@ -143,7 +191,7 @@ ffmpeg -framerate 60 -i build/psc/renders/sun/frame.%04d.png -c:v libx264 -pix_f
 **Lit windows.** Every building variant writes, next to `/geo/mesh`, a second mesh `/geo/lit_windows`: about 40% of the window panes
 (seeded), one emissive warm material (`/geo/lit_window_mat`, UsdPreviewSurface), `visibility = invisible`, so `scene.usda` looks as if
 they did not exist. `scad-city sun` finds every such mesh in the scene (`lit_window_meshes` in the layer's `customLayerData`; 188 in `psc`) and
-writes a `visibility.timeSamples` for each one on its `render/geo/lit_windows` path: `inherited` while the sun is lower than 6 degrees
+writes a `visibility.timeSamples` for each one on its `render/geo/lit_windows` path (lamps and poles: the same on `prototypes/<variant>/geo/lit_windows` of their instancer): `inherited` while the sun is lower than 6 degrees
 (`LIT_ELEVATION` in `sun.py`), `invisible` otherwise. In `psc`: lit from frame 0 to 87, and from 1712 to 1799. To see it, render a frame near the end:
 
 ```sh
@@ -152,10 +200,10 @@ writes a `visibility.timeSamples` for each one on its `render/geo/lit_windows` p
 ```
 
 **Lit street lamps.** `street_lamp` (globes, cobra lens) and the `streetlight_arm` variant of `utility_pole` also write a `/geo/lit_windows`
-mesh (a copy slightly larger than the visible globe, so no z-fighting; `Model.lit` in the asset code). These assets are instanced, and an `over`
-inside an instance is ignored. So `scad-city sun` writes the track once into `sun_lit.usda` (next to `sun.usda`) and adds one reference to
-it on each instance root (`render`), in `sun.usda`. All lamps of one variant still share a prototype, and `scene.usda` is unchanged.
-`lit_window_meshes` counts both kinds (303 in `psc`: 188 buildings, 115 lamps and poles).
+mesh (a copy slightly larger than the visible globe, so no z-fighting; `Model.lit` in the asset code). They are
+PointInstancer prototypes (not `instanceable`), so `scad-city sun` writes the visibility track directly on each prototype's
+`geo/lit_windows` in `sun.usda`: every lamp of a variant lights together, and `scene.usda` is unchanged.
+`lit_window_meshes` counts buildings plus lamp/pole prototypes.
 
 ## Cameras
 
@@ -264,8 +312,8 @@ build/<area>/sheets/<type>.usda              contact sheet: /World/items/<label_
 - **Asset kinds.** *footprint* (buildings): one asset per footprint, variants are alternative
   styles on the same ground shape. *instanced* (tree, street_lamp, bench): one shared library
   per type; every `render` prim references it (`instanceable`) and picks a variant by name.
-  *aggregate* (ground, water, road, railway): one mesh per tile and layer, clipped at the tile edge (the cut is made by `plan`).
-- **Scene layers** (the `<layer>` level under each tile): ground, water, railway, roads, industrial, civic, commercial, residential,
+  *aggregate* (ground, water, stream, road, railway): one mesh per tile and layer, clipped at the tile edge (the cut is made by `plan`).
+- **Scene layers** (the `<layer>` level under each tile): ground, water, waterways, railway, roads, industrial, civic, commercial, residential,
   vegetation, street_furniture, utilities, hv_lines, barriers, steps, leisure, vehicles, people, critters, boats,
   garden_ground, gardens. One prim per tile each; a tile's scene layer file holds all of them, so a tile can be muted, replaced or rebuilt alone.
 - **Variants.** In usdview, select a tree's `render` prim and change its `variant` variant set: the
@@ -276,3 +324,16 @@ build/<area>/sheets/<type>.usda              contact sheet: /World/items/<label_
   `customLayerData["scad_city"] = {command: [argv...], ...}`.
   `scad-city regen FILE` replays the stored command, `scad-city sheet --update FILE` rebuilds a
   sheet from its stored type / n / seed / overrides.
+
+## Hiding one instanced point
+
+Trees, lamps, cars... are PointInstancer points (`/World/tiles/<tile>/<layer>/<type>_instancer`, `ids` = OSM node id, else
+`usdio.point_id`). In the selection layer `scenes/<area>/scene.usda`:
+
+```usda
+over "World" { over "tiles" { over "t_ep02_nm03" { over "vegetation" {
+    over "tree_instancer" ( inactiveIds = [2401023344] ) { int64[] invisibleIds = [2401023345] }
+} } } }
+```
+`ids` and the OSM id of every point (`city:osmIds`) can be read in the instancer. Deactivating the OSM prim (`select --deactivate node_123`) also
+removes it, at the next plan.
