@@ -16,7 +16,7 @@ class Bench(AssetType):
     layer = "street_furniture"
     kind = "instanced"
     geometry = "point"
-    variant_count = 2
+    variant_count = 3
     svg_color = "#8a5a2b"
     svg_radius = 1.2
     params = [
@@ -35,12 +35,13 @@ class Bench(AssetType):
 
     def build(self, params, variant, rng):
         L = params["length"]
-        wood = hex_color(["#b5763a", "#4f9a6a"][variant % 2])
-        iron = hex_color("#3a3a42")
-        return [Part(box(L, 0.45, 0.08, (0, 0, 0.45)), wood),
-                Part(box(L, 0.07, 0.45, (0, -0.2, 0.53)), wood),
-                Part(box(0.08, 0.4, 0.45, (-L / 2 + 0.15, 0, 0)), iron),
-                Part(box(0.08, 0.4, 0.45, (L / 2 - 0.15, 0, 0)), iron)]
+        wood = hex_color(["#b5763a", "#4f9a6a", "#c99352"][variant % 3])
+        iron = hex_color("#34343c")
+        parts = [Part(box(L, 0.2, 0.1, (0, -0.2 + 0.1 * i * 2, 0.5 + 0.0)), wood) for i in range(3)]
+        parts += [Part(box(L, 0.1, 0.55, (0, -0.32, 0.6)), wood)]
+        for sx in (-1, 1):
+            parts.append(Part(box(0.14, 0.7, 0.5, (sx * (L / 2 - 0.12), -0.05, 0)), iron))
+        return parts
 
     def generate(self, shapes_by_asset, seed):
         """One bench near the middle of each sizeable park (if OSM has none)."""

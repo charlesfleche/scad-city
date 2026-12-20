@@ -19,7 +19,7 @@ class StreetLamp(AssetType):
     layer = "street_furniture"
     kind = "instanced"
     geometry = "point"
-    variant_count = 2
+    variant_count = 3
     svg_color = "#f2c230"
     svg_radius = 1.2
     tolerance = 0.2
@@ -40,11 +40,13 @@ class StreetLamp(AssetType):
 
     def build(self, params, variant, rng):
         h = params["height"]
-        pole = hex_color(["#3f4a45", "#2c2f38"][variant % 2])
-        return [Part(cylinder(0.16, 0.5), pole),
-                Part(cylinder(0.07, h), pole),
-                Part(box(0.1, 1.1, 0.1, (0, 0.55, h - 0.1)), pole),
-                Part(box(0.35, 0.7, 0.2, (0, 1.1, h - 0.3)), hex_color("#ffe38a"))]
+        pole = hex_color(["#2f5a45", "#2b2d33", "#4a3a30"][variant % 3])
+        glow = hex_color("#ffe38a")
+        return [Part(cylinder(0.28, 0.9), pole),
+                Part(cylinder(0.14, h), pole),
+                Part(box(0.2, 0.9, 0.2, (0, 0.45, h - 0.2)), pole),
+                Part(box(0.8, 0.8, 0.85, (0, 0.9, h - 0.85)), glow),
+                Part(box(0.55, 0.55, 0.15, (0, 0.9, h)), pole)]
 
     def generate(self, shapes_by_asset, seed):
         """One lamp every ~32 m along roads (alternating sides), skipping spots near OSM lamps."""
