@@ -1,0 +1,36 @@
+{
+  "_doc": "Hand-drawn neighbourhood polygons and anchor points used to place the Montreal critters (assets/zones.py). Coordinates are [lat, lon] (WGS84); polygons are rough on purpose (a few hundred metres), they only say WHERE a community is found, the generators decide the rest from the OSM streets. A zone is either a polygon ('poly': [[lat, lon], ...]) or a circle ('circle': [lat, lon, radius_m]). Anchors were read from the OSM extract (name and tile in 'note').",
+  "zones": {
+    "mont_royal_park": {
+      "note": "Parc du Mont-Royal, hull of the park (OSM relation 17646902 is split over many tiles).",
+      "poly": [[45.4985, -73.6010], [45.5008, -73.5880], [45.5060, -73.5852], [45.5140, -73.5862], [45.5142, -73.5925], [45.5105, -73.5995], [45.5050, -73.6040]]
+    },
+    "outremont_hasidic": {
+      "note": "Outremont, between avenue Bernard and Van Horne, from Hutchison to Querbes (the Hasidic community's core); Skver synagogue at 45.5233 N.",
+      "poly": [[45.5190, -73.6165], [45.5190, -73.6030], [45.5290, -73.6030], [45.5290, -73.6165]]
+    },
+    "plateau": {
+      "note": "Le Plateau-Mont-Royal: avenue du Mont-Royal, rue Saint-Denis, Duluth, Rachel, Laurier.",
+      "poly": [[45.5160, -73.5865], [45.5160, -73.5690], [45.5300, -73.5690], [45.5300, -73.5865]]
+    },
+    "batiment_7": {
+      "note": "Batiment 7, 1900 rue Le Ber, Pointe-Saint-Charles (OSM way 348701269, tile t_ep02_nm03).",
+      "circle": [45.4810, -73.5517, 260]
+    },
+    "vieux_montreal": {
+      "note": "Old Montreal: rue Saint-Paul, place Jacques-Cartier, place d'Armes, Notre-Dame basilica, down to the quays.",
+      "poly": [[45.4995, -73.5585], [45.5035, -73.5655], [45.5080, -73.5612], [45.5112, -73.5545], [45.5098, -73.5498], [45.5050, -73.5495], [45.5020, -73.5540]]
+    }
+  },
+  "anchors": {
+    "cartier_monument": {"note": "Monument a sir George-Etienne Cartier (OSM way 143352036): avenue du Parc, foot of Mont-Royal.", "latlon": [45.51422, -73.58523]},
+    "tam_tams": {"note": "Tam-Tams drum circle: on the lawn just west of the monument.", "latlon": [45.51422, -73.58575]},
+    "belvedere_kondiaronk": {"note": "Belvedere Kondiaronk, in front of the Chalet (OSM way 182750657).", "latlon": [45.50351, -73.58705]},
+    "belvedere_camillien_houde": {"note": "Camillien-Houde belvedere.", "latlon": [45.51040, -73.59235]},
+    "batiment_7": {"note": "Batiment 7 (OSM way 348701269).", "latlon": [45.48100, -73.55167]},
+    "place_jacques_cartier": {"note": "Place Jacques-Cartier (OSM node).", "latlon": [45.50807, -73.55409]},
+    "place_d_armes": {"note": "Place d'Armes, calèche stand (OSM node).", "latlon": [45.50591, -73.56086]},
+    "basilique_notre_dame": {"note": "Notre-Dame basilica forecourt.", "latlon": [45.50455, -73.55660]},
+    "vieux_port_horloge": {"note": "Vieux-Port, Quai Jacques-Cartier promenade.", "latlon": [45.50700, -73.55200]}
+  }
+}

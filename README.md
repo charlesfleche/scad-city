@@ -486,6 +486,32 @@ The details (levels, draping, plinths, decks, proxies, cameras) are in [`docs/DE
 
 ### Edit the selection
 
+### Montrealers
+
+Small critters are placed **by neighbourhood**: hand-drawn polygons and anchor points (lat/lon, documented in
+`src/scad_city/data/montreal_zones.json`, read by `assets/zones.py`) say where a community is found, and the generators
+decide the rest from the OSM streets: sidewalks, paths and open ground, never inside a building, a carriageway or water.
+Each one is an ordinary instanced library asset with named variants.
+
+| type | where | variants |
+|---|---|---|
+| `bike_rider` | cycleways, `cycleway=*` lanes, a few on every street (right-hand side, along the street) | commuter, bixi_rider, courier, kid_on_bike, roadie, cargo_parent |
+| `city_truck` | STM buses at bus stops and on busy streets, food trucks at the Tam-Tams and the Old Port, dump and tow trucks | food_truck_*, dump_truck_*, stm_bus, tow_truck |
+| `caleche` | queues at Place d'Armes and Place Jacques-Cartier | black or chestnut horse |
+| `busker` | the Tam-Tams drum circle by the Cartier monument, Mont-Royal belvederes and park paths | djembe, conga, bongo, dancer, guitarist, violinist |
+| `hasidic` | Outremont sidewalks (avenue Bernard / Van Horne / Hutchison): families walking in traditional dress | men, women, a stroller, boy, girl, father and son |
+| `french_plateau` | Le Plateau-Mont-Royal sidewalks: marinière, beret and baguette | four variants |
+| `bohemian` | around Bâtiment 7, Pointe-Saint-Charles | hippies (flowers, tie-dye, beads), punks (mohawks, plaid, dog) |
+| `tourist` | Old Montreal and the Old Port, plus hot spots on the squares | camera, backpack and map, selfie stick, fanny pack, family, guide with a flag |
+
+![The Montrealers contact sheets](docs/images/montrealers-sheets.png)
+
+![Hippies and punks in front of Bâtiment 7](docs/images/montrealers-batiment7.png)
+
+Test areas: `b7.ninja` (Bâtiment 7 corner, hippies and punks); `build/osm/plateau`, `outremont`, `oldmtl` are tile folders
+(symlinks into `build/osm/montreal/`) imported with `scad-city import --area <name>`. Note that Bâtiment 7 lies just east of
+the `psc-full` selection polygon, so `psc-full` has none of them.
+
 ```sh
 uv run scad-city select --area psc --deactivate way_47175603       # prim name, OSM id (way/123) or full path
 uv run scad-city select --area psc --activate way_47175603         # undo
