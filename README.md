@@ -95,7 +95,7 @@ flowchart TD
     C --> D["plan<br/>compose layers, randomize params,<br/>write params/**.json + build/AREA/scene.ninja"]
     D --> E["build123d assets<br/>one parametric model per footprint,<br/>one shared library per instanced type"]
     E --> F["tessellate<br/>.vN.usdc payload per variant<br/>+ interface .usda with the variant set"]
-    F --> G["one scene layer per tile<br/>(overs adding &lt;prim&gt;/render, + the tile proxy)"]
+    F --> G["one scene layer per tile<br/>(overs adding &lt;prim&gt;/render, one PointInstancer per prop type, + the tile proxy)"]
     G --> H["scene<br/>sublayer stack of the tiles + cameras + lights"]
     H --> I["usdrecord<br/>renders, contact sheets,<br/>sun animation"]
     C -. "hand edits in a text editor<br/>or usdview" .-> C
@@ -257,6 +257,7 @@ def Xform "World" { def Xform "tiles" {
             uniform token purpose = "render"                       # inherited by the `render` children, not by `guide`
             custom rel proxyPrim = </World/tiles/t_ep01_nm03/proxy>
             over "rel_5182708" { def Xform "render" ( ... ) { ... } }     # section 5
+            def PointInstancer "tree_instancer" { ... }                  # props: one instancer per tile and type
         }
         ...
         def Xform "proxy" {                                        # crude colored shapes, no payload
@@ -316,8 +317,8 @@ rebuild the file without the ninja graph.
 
 ### 5. A render prim: a reference plus a variant choice
 
-The tile layers add a `render` child under each OSM prim. For the Nordelec (in `build/psc/scene/tiles/t_ep01_nm03.usda`)
-and for a tree from the shared, instanced library (`tiles/t_ep01_nm02.usda`):
+The tile layers add a `render` child under each OSM building prim. For the Nordelec (in `build/psc/scene/tiles/t_ep01_nm03.usda`)
+and, for the props of the shared libraries, one PointInstancer per tile and type (`tiles/t_ep01_nm02.usda`):
 
 ```usda
 over "rel_5182708" {
@@ -330,16 +331,17 @@ over "rel_5182708" {
     }
 }
 
-over "node_2401023344" {
-    def Xform "render" (
-        instanceable = true                                              # the 482 trees of this layer share one prototype
-        add references = @../../assets/tree/tree.usda@
-        variants = { string variant = "round_large" }
-        customData = { dictionary scad_city = { dictionary params = { double angle = 157.53  double scale = 0.9 ... } } }
-    ) {
-        double xformOp:rotateZ = 157.53
-        float3 xformOp:scale = (0.9, 0.9, 0.9)
-        ...
+def PointInstancer "tree_instancer" {                                   # the 482 trees of a tile: ONE prim
+    point3f[] positions = [...]    quath[] orientations = [...]    float3[] scales = [...]
+    int[] protoIndices = [3, 0, 0, 5, ...]                             # variant of each tree
+    int64[] ids = [2401023344, ...]                                    # OSM node id (else a stable hash)
+    rel prototypes = [</World/tiles/t_ep01_nm02/vegetation/tree_instancer/prototypes/round_large>, ...]
+    def Scope "prototypes" {
+        def Xform "round_large" (
+            instanceable = true
+            add references = @../../assets/tree/tree.usda@
+            variants = { string variant = "round_large" }
+        ) {}
     }
 }
 ```
@@ -378,8 +380,8 @@ time metadata. `scene.usda` is untouched, so the static scene still works.
 
 Buildings also carry a `lit_windows` mesh (about 40% of the panes, one warm emissive material), invisible by default.
 `sun.usda` switches it on while the sun is lower than 6 degrees, one `over` per building (188 in `psc`).
-Street lamps and `streetlight_arm` poles are instances, where an `over` inside the instance is ignored: each of them gets one extra
-reference to a small shared layer `sun_lit.usda` with the same track (115 in `psc`), so the prototypes stay shared. Example for a building:
+Street lamps and `streetlight_arm` poles are PointInstancer points: the lit mesh is in their prototypes, which get the same `over`
+(one per variant and tile), so all lamps light together. Example for a building:
 
 ```usda
 over "industrial" { over "way_342408796" { over "render" { over "geo" {
@@ -526,13 +528,13 @@ Or edit `scenes/psc/scene.usda` in a text editor, or deactivate prims in `usdvie
 
 ### Switch a variant live
 
-In `usdview`, select a tree's `render` prim (for example `/World/tiles/t_ep01_nm02/vegetation/node_2401023344/render`) and change its
-`variant` variant set in the Metadata/Composition panel. From Python, with the `usd-core` that `uv` installed:
+In `usdview`, select a prototype of a tile's instancer (for example `/World/tiles/t_ep01_nm02/vegetation/tree_instancer/prototypes/round_large`)
+and change its `variant` variant set in the Metadata/Composition panel: it changes every tree of that variant in the tile. From Python, with the `usd-core` that `uv` installed:
 
 ```python
 from pxr import Usd
 stage = Usd.Stage.Open("build/psc/scene/scene.usda")
-vs = stage.GetPrimAtPath("/World/tiles/t_ep01_nm02/vegetation/node_2401023344/render").GetVariantSets().GetVariantSet("variant")
+vs = stage.GetPrimAtPath("/World/tiles/t_ep01_nm02/vegetation/tree_instancer/prototypes/round_large").GetVariantSets().GetVariantSet("variant")
 print(vs.GetVariantNames()); vs.SetVariantSelection("conifer_tall")   # session layer only; stage.Export(...) to keep it
 ```
 

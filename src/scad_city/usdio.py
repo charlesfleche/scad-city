@@ -200,7 +200,59 @@ def rel(from_file: str | Path, target: str | Path) -> str:
     return r if r.startswith(".") else "./" + r
 
 
-def write_tile_layer(path: str | Path, tile: str, items: list[dict], proxy: dict | None, meta: dict) -> int:
+def point_id(shape_id: str) -> int:
+    """Stable integer `ids` entry of a point: the OSM node id (`node/123` -> 123), else 2^50 + a hash of the
+    generated id (`gen/...`, `way/5#1`...), which cannot collide with OSM node ids (< 2^40)."""
+    import re
+
+    m = re.fullmatch(r"node/(\d+)", shape_id)
+    if m:
+        return int(m[1])
+    from .util import short_hash
+
+    return (1 << 50) + int(short_hash(shape_id, 12), 16)
+
+
+def _has_lit(asset: str, variant_index: int) -> bool:
+    """Does variant geometry layer `<asset stem>.v<i>.usdc` hold night-lit meshes (`/geo/lit_windows`)?"""
+    lay = Sdf.Layer.FindOrOpen(str(Path(asset).with_suffix("")) + f".v{variant_index}.usdc")
+    return bool(lay and lay.GetPrimAtPath("/geo/lit_windows"))
+
+
+def _author_instancer(lay: Sdf.Layer, path: Sdf.Path, tile_path: str, inst: dict):
+    """One PointInstancer (`/World/tiles/<tile>/<layer>/<type>_instancer`) holding every point of a type in a tile:
+    `prototypes/<variant>` reference the library asset (payload inside), `protoIndices` pick the variant, `ids` are
+    stable integers (`point_id`), so `invisibleIds` / `inactiveIds` in the selection layer address single points."""
+    A = Sdf.ValueTypeNames
+    spec = sdf_prim(lay, str(path), "PointInstancer")
+    protos = Sdf.Path(f"{path}/prototypes")
+    sdf_prim(lay, str(protos), "Scope")
+    targets = []
+    for name, vi in zip(inst["variants"], inst["variant_indices"]):
+        pp = sdf_prim(lay, f"{protos}/{name}", "Xform")
+        pp.referenceList.Add(Sdf.Reference(rel(Path(lay.realPath), inst["asset"])))
+        pp.variantSelections["variant"] = name
+        if not _has_lit(inst["asset"], vi):  # a lit prototype must stay editable: sun.py animates its lit mesh
+            pp.SetInfo("instanceable", True)
+        targets.append(pp.path)
+    Sdf.RelationshipSpec(spec, "prototypes").targetPathList.explicitItems = targets
+    n = len(inst["ids"])
+    pos = np.asarray(inst["positions"], dtype=np.float32).reshape(n, 3)
+    ang = np.radians(np.asarray(inst["angles"], dtype=np.float64)) / 2
+    sc = np.asarray(inst["scales"], dtype=np.float32)
+    sdf_attr(spec, "positions", A.Point3fArray, Vt.Vec3fArray.FromNumpy(pos))
+    sdf_attr(spec, "orientations", A.QuathArray,
+             Vt.QuathArray([Gf.Quath(float(np.cos(a)), 0.0, 0.0, float(np.sin(a))) for a in ang]))
+    if np.any(np.abs(sc - 1.0) > 1e-6):
+        sdf_attr(spec, "scales", A.Float3Array, Vt.Vec3fArray.FromNumpy(np.repeat(sc[:, None], 3, axis=1)))
+    sdf_attr(spec, "protoIndices", A.IntArray, Vt.IntArray(inst["proto"]))
+    sdf_attr(spec, "ids", A.Int64Array, Vt.Int64Array(inst["ids"]))
+    sdf_attr(spec, "city:osmIds", A.StringArray, Vt.StringArray(inst["osm_ids"]), custom=True)
+    sdf_attr(spec, "city:asset", A.Token, inst["type"], custom=True)
+
+
+def write_tile_layer(path: str | Path, tile: str, items: list[dict], proxy: dict | None, meta: dict,
+                     instancers: list[dict] | None = None) -> int:
     """Generated layer of one tile: the tile prim, its layer prims and a `render` prim per item on the SAME paths
     as the OSM prims (`/World/tiles/<tile>/<layer>/<name>/render`), plus the tile `proxy`.
 
@@ -223,7 +275,8 @@ def write_tile_layer(path: str | Path, tile: str, items: list[dict], proxy: dict
     tris = 0
     with Sdf.ChangeBlock():
         tiles.define_tile(lay, tile)
-        for name in dict.fromkeys(it["layer"] for it in items):
+        instancers = instancers or []
+        for name in dict.fromkeys(it["layer"] for it in [*items, *instancers]):
             spec = tiles.define_layer_prim(lay, tile, name)
             sdf_attr(spec, "purpose", Sdf.ValueTypeNames.Token, "render", uniform=True)
             rel_ = Sdf.RelationshipSpec(spec, "proxyPrim")
@@ -238,6 +291,8 @@ def write_tile_layer(path: str | Path, tile: str, items: list[dict], proxy: dict
                 prim.SetInfo("instanceable", True)
             if it.get("meta"):
                 prim.customData = {META_KEY: _to_usd_dict(it["meta"])}
+        for inst in instancers:
+            _author_instancer(lay, Sdf.Path(f"{tile_path}/{inst['layer']}/{inst['name']}"), tile_path, inst)
         if proxy is not None:
             tris = proxymod.write_proxy(lay, tile_path, proxy)
     set_layer_meta(lay, {**meta, "proxy_triangles": tris})
@@ -382,13 +437,38 @@ def write_scene(path: str | Path, layer_paths: list[str], selection: str | Path,
     root.Save()
 
 
-def _render_triangles(prim: Usd.Prim) -> int:
-    """Triangles of the render geometry (default or render purpose; not guide, not proxy) under `prim`."""
+def _mesh_triangles(prim: Usd.Prim) -> int:
+    """Triangles of the render geometry (default or render purpose; not guide, not proxy) at/under `prim`."""
     total = 0
     for p in Usd.PrimRange(prim, Usd.TraverseInstanceProxies()):
         if p.IsA(UsdGeom.Mesh) and UsdGeom.Imageable(p).ComputePurpose() in (UsdGeom.Tokens.default_, UsdGeom.Tokens.render):
             fvc = UsdGeom.Mesh(p).GetFaceVertexCountsAttr().Get()
             total += int((np.asarray(fvc) - 2).sum())
+    return total
+
+
+def _render_triangles(prim: Usd.Prim) -> int:
+    """Render triangles under `prim`; a PointInstancer counts prototype triangles x active instances."""
+    total = 0
+    it = iter(Usd.PrimRange(prim, Usd.TraverseInstanceProxies()))
+    for p in it:
+        if p.IsA(UsdGeom.PointInstancer):
+            it.PruneChildren()
+            pi = UsdGeom.PointInstancer(p)
+            idx = pi.GetProtoIndicesAttr().Get()
+            targets = pi.GetPrototypesRel().GetTargets()
+            if idx is None or not len(targets):
+                continue
+            idx = np.asarray(idx)
+            mask = pi.ComputeMaskAtTime(Usd.TimeCode.Default())
+            if mask:
+                idx = idx[np.asarray(mask, dtype=bool)]
+            counts = np.bincount(idx, minlength=len(targets))
+            for t, c in zip(targets, counts):
+                pp = p.GetStage().GetPrimAtPath(t)
+                total += int(c) * (_mesh_triangles(pp) if pp else 0)
+        elif p.IsA(UsdGeom.Mesh):
+            total += _mesh_triangles(p)
     return total
 
 

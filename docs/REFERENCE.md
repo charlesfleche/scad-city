@@ -12,7 +12,7 @@ Contents: [Selecting by hand](#selecting-by-hand-non-destructive) ·
 
 ## Selecting by hand (non-destructive)
 
-Open `scenes/psc/scene.usda` in `usdview`: every OSM element is a flat polygon with purpose `guide`,
+Open `scenes/psc/scene.usda` in `usdview`: every OSM element is a flat polygon (points: a small sphere) with purpose `guide`,
 which is hidden by default: enable **Display > Display Purposes > Guide** to see the flat map.
 (`scad-city render STAGE -o x.png --guides` renders guides too.) The final scene
 `build/psc/scene/scene.usda` shows the generated geometry; its guides are still there but hidden.
@@ -143,7 +143,7 @@ ffmpeg -framerate 60 -i build/psc/renders/sun/frame.%04d.png -c:v libx264 -pix_f
 **Lit windows.** Every building variant writes, next to `/geo/mesh`, a second mesh `/geo/lit_windows`: about 40% of the window panes
 (seeded), one emissive warm material (`/geo/lit_window_mat`, UsdPreviewSurface), `visibility = invisible`, so `scene.usda` looks as if
 they did not exist. `scad-city sun` finds every such mesh in the scene (`lit_window_meshes` in the layer's `customLayerData`; 188 in `psc`) and
-writes a `visibility.timeSamples` for each one on its `render/geo/lit_windows` path: `inherited` while the sun is lower than 6 degrees
+writes a `visibility.timeSamples` for each one on its `render/geo/lit_windows` path (lamps and poles: the same on `prototypes/<variant>/geo/lit_windows` of their instancer): `inherited` while the sun is lower than 6 degrees
 (`LIT_ELEVATION` in `sun.py`), `invisible` otherwise. In `psc`: lit from frame 0 to 87, and from 1712 to 1799. To see it, render a frame near the end:
 
 ```sh
@@ -152,10 +152,10 @@ writes a `visibility.timeSamples` for each one on its `render/geo/lit_windows` p
 ```
 
 **Lit street lamps.** `street_lamp` (globes, cobra lens) and the `streetlight_arm` variant of `utility_pole` also write a `/geo/lit_windows`
-mesh (a copy slightly larger than the visible globe, so no z-fighting; `Model.lit` in the asset code). These assets are instanced, and an `over`
-inside an instance is ignored. So `scad-city sun` writes the track once into `sun_lit.usda` (next to `sun.usda`) and adds one reference to
-it on each instance root (`render`), in `sun.usda`. All lamps of one variant still share a prototype, and `scene.usda` is unchanged.
-`lit_window_meshes` counts both kinds (303 in `psc`: 188 buildings, 115 lamps and poles).
+mesh (a copy slightly larger than the visible globe, so no z-fighting; `Model.lit` in the asset code). They are
+PointInstancer prototypes (not `instanceable`), so `scad-city sun` writes the visibility track directly on each prototype's
+`geo/lit_windows` in `sun.usda`: every lamp of a variant lights together, and `scene.usda` is unchanged.
+`lit_window_meshes` counts buildings plus lamp/pole prototypes.
 
 ## Cameras
 
@@ -276,3 +276,16 @@ build/<area>/sheets/<type>.usda              contact sheet: /World/items/<label_
   `customLayerData["scad_city"] = {command: [argv...], ...}`.
   `scad-city regen FILE` replays the stored command, `scad-city sheet --update FILE` rebuilds a
   sheet from its stored type / n / seed / overrides.
+
+## Hiding one instanced point
+
+Trees, lamps, cars... are PointInstancer points (`/World/tiles/<tile>/<layer>/<type>_instancer`, `ids` = OSM node id, else
+`usdio.point_id`). In the selection layer `scenes/<area>/scene.usda`:
+
+```usda
+over "World" { over "tiles" { over "t_ep02_nm03" { over "vegetation" {
+    over "tree_instancer" ( inactiveIds = [2401023344] ) { int64[] invisibleIds = [2401023345] }
+} } } }
+```
+`ids` and the OSM id of every point (`city:osmIds`) can be read in the instancer. Deactivating the OSM prim (`select --deactivate node_123`) also
+removes it, at the next plan.

@@ -225,7 +225,10 @@ def test_plan_reads_active_prims_and_writes_files(planned, cli):
     spec = json.loads((root / f"build/unit/params/building_residential/{TILE}/way_1.json").read_text())
     assert spec["params"]["height"] == 11.0 and spec["origin"] and spec["tile"] == TILE
     tile = _items(root)
-    assert [i["path"] for i in tile["items"] if "node_10" in i["path"]] == [f"{TP}/vegetation/node_10/render"]
+    assert not [i for i in tile["items"] if "node_10" in i["path"]]  # points are not items: they are instancer points
+    (trees,) = [i for i in tile["instancers"] if i["type"] == "tree"]
+    assert trees["name"] == "tree_instancer" and trees["layer"] == "vegetation"
+    assert sorted(trees["ids"]) == [10, 11] and len(trees["proto"]) == len(trees["positions"]) == 2  # ids = OSM node ids
     house = next(i for i in tile["items"] if i["path"].endswith("way_1/render"))
     assert house["position"][0] == pytest.approx(CENTER[0] - 24, abs=0.1)  # tile-local, not island meters
     assert tile["proxy"]["buildings"] and tile["proxy"]["ground"]  # the tile proxy is planned with the tile
@@ -279,14 +282,45 @@ def test_final_scene_composition(planned, cli):
     assert counts["residential"] == _tris(stage, f"{TP}/residential")  # proxies not counted
     assert usdio.proxy_triangles(stage) > 0
 
-    # deactivating in the selection layer (no re-plan) removes the render geometry
-    assert _tris(stage, f"{TP}/vegetation/node_10") > 0
-    del stage
+    # the trees are ONE PointInstancer per tile and type, prototypes under it, ids = OSM node ids
+    inst = UsdGeom.PointInstancer(stage.GetPrimAtPath(f"{TP}/vegetation/tree_instancer"))
+    assert inst and sorted(inst.GetIdsAttr().Get()) == [10, 11]
+    assert counts["vegetation"] == _inst_tris(stage, inst) > 0
+    assert not stage.GetPrimAtPath(f"{TP}/vegetation/node_10/render")  # no per-prim render child any more
+    # a point deactivated in the selection layer is dropped at the next plan
+    del stage, inst
     cli("select", "--area", "unit", "--deactivate", "node_10")
+    cli("plan", "scenes/unit/scene.usda")
+    scene = _build_all(cli, root)
     stage = Usd.Stage.Open(str(scene))
     assert not stage.GetPrimAtPath(f"{TP}/vegetation/node_10").IsActive()
-    assert _tris(stage, f"{TP}/vegetation/node_10") == 0
-    assert _tris(stage, f"{TP}/vegetation/node_11") > 0
+    assert list(UsdGeom.PointInstancer(stage.GetPrimAtPath(f"{TP}/vegetation/tree_instancer")).GetIdsAttr().Get()) == [11]
+
+
+def _inst_tris(stage, inst):
+    """Triangles of one instancer: prototype triangles x points of that prototype."""
+    import numpy as np
+
+    idx = np.bincount(np.asarray(inst.GetProtoIndicesAttr().Get()), minlength=len(inst.GetPrototypesRel().GetTargets()))
+    return sum(int(c) * _tris(stage, str(t)) for t, c in zip(inst.GetPrototypesRel().GetTargets(), idx))
+
+
+def test_instancer_ids_selection_layer_hides_single_point(planned, cli):
+    """invisibleIds / inactiveIds authored in the (weaker) selection layer address single points."""
+    root, _ = planned
+    scene = _build_all(cli, root)
+    sel = root / "scenes/unit/scene.usda"
+    lay = Sdf.Layer.FindOrOpen(str(sel))
+    spec = Sdf.CreatePrimInLayer(lay, f"{TP}/vegetation/tree_instancer")
+    Sdf.AttributeSpec(spec, "invisibleIds", Sdf.ValueTypeNames.Int64Array).default = [10]
+    spec.SetInfo("inactiveIds", Sdf.Int64ListOp.CreateExplicit([11]))
+    lay.Save()
+    stage = Usd.Stage.Open(str(scene))
+    inst = UsdGeom.PointInstancer(stage.GetPrimAtPath(f"{TP}/vegetation/tree_instancer"))
+    assert list(inst.GetInvisibleIdsAttr().Get()) == [10]
+    mask = inst.ComputeMaskAtTime(Usd.TimeCode.Default())
+    assert not any(mask)  # 10 invisible, 11 inactive
+    assert usdio.triangle_counts(scene).get("vegetation", 0) == 0  # stats are instancer aware (mask applied)
 
 
 def test_tile_hierarchy_browsable_without_payloads(planned, cli):
@@ -303,6 +337,8 @@ def test_tile_hierarchy_browsable_without_payloads(planned, cli):
     assert _tris(stage, TP) == 0  # payloads not loaded: no render geometry
     geo = stage.GetPrimAtPath(f"{TP}/residential/way_1/render/geo")
     assert geo and geo.HasAuthoredPayloads() and not geo.IsLoaded()
+    proto = stage.GetPrimAtPath(f"{TP}/vegetation/tree_instancer/prototypes").GetChildren()[0]
+    assert not proto.GetChild("geo").IsLoaded()  # the prototypes keep their payloads
     stage.Load(TP)
     assert geo.IsLoaded() and _tris(stage, f"{TP}/residential/way_1") > 0
     # the layer prims are `render` purpose and point to the tile proxy with proxyPrim
@@ -347,33 +383,32 @@ def test_tile_assignment_by_centroid_and_local_coordinates():
 
 
 def test_variant_switch_changes_composed_geometry(planned, cli):
+    """A prototype is a variant of the library asset: switching its variant changes the composed geometry."""
     root, _ = planned
     stage = Usd.Stage.Open(str(_build_all(cli, root)))
-    prim = stage.GetPrimAtPath(f"{TP}/vegetation/node_10/render")
-    assert prim.IsInstanceable()
-    assert prim.GetParent().GetCustomDataByKey("scad_city:tags")["natural"] == "tree"
+    assert stage.GetPrimAtPath(f"{TP}/vegetation/node_10").GetCustomDataByKey("scad_city:tags")["natural"] == "tree"
+    protos = stage.GetPrimAtPath(f"{TP}/vegetation/tree_instancer/prototypes").GetChildren()
+    assert protos and protos[0].IsInstanceable()
+    prim = protos[0]
     vset = prim.GetVariantSets().GetVariantSet("variant")
     names = vset.GetVariantNames()
     assert sorted(names) == sorted(registry.get("tree").get_variant_names()) and "columnar" in names
-    assert vset.GetVariantSelection() in names
+    assert vset.GetVariantSelection() in names and vset.GetVariantSelection() == prim.GetName()
     sizes = {}
     for v in names:
         vset.SetVariantSelection(v)
-        sizes[v] = _tris(stage, f"{TP}/vegetation/node_10")
+        sizes[v] = _tris(stage, str(prim.GetPath()))
         assert sizes[v] > 0
     assert len(set(sizes.values())) > 1, "variants should differ in geometry"
-    other = stage.GetPrimAtPath(f"{TP}/vegetation/node_11/render").GetVariantSets().GetVariantSet("variant")
-    before = other.GetVariantSelection()
-    vset.SetVariantSelection(names[1])
-    assert other.GetVariantSelection() == before  # switching affects only that prim
 
 
 def test_variant_override_in_selection_layer(planned, cli):
     root, _ = planned
     cli("select", "--area", "unit", "--set", "node_10", "variant=conifer_tall")
     cli("plan", "scenes/unit/scene.usda")
-    item = next(i for i in _items(root)["items"] if i["path"].endswith("node_10/render"))
-    assert item["variant"] == "conifer_tall" and item["meta"]["variant_index"] == 7
+    (inst,) = [i for i in _items(root)["instancers"] if i["type"] == "tree"]
+    k = inst["ids"].index(10)
+    assert inst["variants"][inst["proto"][k]] == "conifer_tall" and inst["variant_indices"][inst["proto"][k]] == 7
 
 
 def test_render_purposes(monkeypatch, tmp_path):

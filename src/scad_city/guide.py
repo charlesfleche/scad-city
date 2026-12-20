@@ -8,7 +8,8 @@ the geometry of a tile is local to the tile's south-west corner, which the tile 
                                              custom <type> city:<param>    one per param OSM knows
                                              custom point3f[] city:outline / city:centerline / ...
                                              customData = {scad_city = {tags = {...}}}
-    .../<name>/guide                 Mesh    purpose = "guide": flat triangulated polygon / ribbon / disc
+    .../<name>/guide                 Mesh    purpose = "guide": flat triangulated polygon / ribbon (points are ONE
+                                             Sphere prim, purpose guide, instead of an Xform + guide disc)
 
 `<name>` is `way_123`, `node_45`, `rel_9` (OSM) or `gen_<asset>_<hash>` (elements invented at
 fetch time: scattered trees, street lamps...). `read_scene()` is the inverse: it reads the
@@ -134,7 +135,8 @@ def write_shape(layer: Sdf.Layer, shape: Shape, parent: str, name: str, z: float
     """Author one element: the Xform with its `city:` attributes and its `guide` child."""
     A = Sdf.ValueTypeNames
     path = f"{parent}/{name}"
-    x = usdio.sdf_prim(layer, path, "Xform")
+    # a point is ONE prim (a small guide sphere carrying the city: data): millions of trees must stay cheap to traverse
+    x = usdio.sdf_prim(layer, path, "Sphere" if shape.kind == "point" else "Xform")
     x.kind = "group"  # keeps the model hierarchy unbroken down to the `render` component below it
     usdio.sdf_attr(x, "city:asset", A.Token, shape.asset, custom=True)
     usdio.sdf_attr(x, "city:osmId", A.String, shape.id, custom=True)
@@ -156,6 +158,13 @@ def write_shape(layer: Sdf.Layer, shape: Shape, parent: str, name: str, z: float
         pts, tris = _guide_geometry(shape, radius)
     if shape.tags:
         x.customData = {usdio.META_KEY: {"tags": {str(k): str(v) for k, v in shape.tags.items()}}}
+    if shape.kind == "point":
+        usdio.sdf_attr(x, "radius", A.Double, float(radius))
+        usdio.sdf_attr(x, "extent", A.Float3Array, Vt.Vec3fArray([Gf.Vec3f(-radius, -radius, -radius), Gf.Vec3f(radius, radius, radius)]))
+        usdio.sdf_attr(x, "purpose", A.Token, "guide", uniform=True)
+        c = tuple(v ** 2.2 for v in hex_color(color))
+        usdio.sdf_attr(x, "primvars:displayColor", A.Color3fArray, Vt.Vec3fArray([Gf.Vec3f(*c)]), interpolation="constant")
+        return
     define_guide_mesh(layer, f"{path}/guide", pts, tris, z, color)
 
 

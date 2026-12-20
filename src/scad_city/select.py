@@ -449,8 +449,11 @@ def write_view(out: Path, selection: Path, margin: float = 1.25):
         for path in dict.fromkeys(off):  # (a prim can be deactivated in both selection layers)
             Sdf.CreatePrimInLayer(layer, path).active = True
             attr = osm_tiles.attr(path.AppendChild("guide"), "primvars:displayColor")
+            gpath = path.AppendChild("guide")
+            if not attr:  # a point: the prim is its own guide
+                attr, gpath = osm_tiles.attr(path, "primvars:displayColor"), path
             if attr and attr.default:
-                g = Sdf.CreatePrimInLayer(layer, path.AppendChild("guide"))
+                g = Sdf.CreatePrimInLayer(layer, gpath)
                 a = Sdf.AttributeSpec(g, "primvars:displayColor", A.Color3fArray)
                 a.default = Vt.Vec3fArray([Gf.Vec3f(*_faded(tuple(attr.default[0])))])
     layer.Save()
