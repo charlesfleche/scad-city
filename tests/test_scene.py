@@ -534,3 +534,35 @@ def test_analyze_groups_unhandled(area, cli):
     assert top["tag"] == "amenity=vending_machine" and top["count"] == 2 and top["kinds"] == {"node": 2}
     assert top["samples"][0]["id"] == "node/900"
     assert r["handled"]["tree"] == 3 and r["handled_total"] >= 6
+
+
+def test_polygon_deactivates_at_the_coarsest_level():
+    from scad_city import select
+
+    layer = Sdf.Layer.CreateAnonymous()
+    T = "/World/tiles/t_ep00_np00"
+    kept = [f"{T}/roads/way_1", f"{T}/residential/way_2"]
+    outside = [f"{T}/roads/way_3", f"{T}/ground/way_4", f"{T}/ground/way_5",   # scope ground: nothing kept
+               "/World/tiles/t_ep01_np00/roads/way_6", "/World/tiles/t_ep01_np00/ground/way_7"]  # tile: nothing kept
+    assert select._deactivate_coarsest(layer, kept, outside) == 3
+    off = {s.path.pathString for r in layer.rootPrims for s in [r, *select._iter_specs(r)] if "active" in s.ListInfoKeys()}
+    assert off == {f"{T}/roads/way_3", f"{T}/ground", "/World/tiles/t_ep01_np00"}
+    assert dict(layer.GetPrimAtPath(f"{T}/ground").customData) == {"selectedBy": "keep-polygon"}
+    select.clear_polygon_deactivations(layer)
+    assert not layer.rootPrims  # every polygon opinion (and its empty ancestors) is gone
+
+
+def test_keep_polygon_far_away_drops_the_tile(area, cli):
+    from scad_city.select import _iter_specs
+    far = " ".join("%.7f,%.7f" % _ll(x, y) for x, y in [(5000, 5000), (5100, 5000), (5100, 5100), (5000, 5100)])
+    cli("select", "--area", "unit", "--keep-polygon", far)
+    poly = Sdf.Layer.FindOrOpen(str(area / "scenes/unit/keep-polygon.usdc"))
+    specs = [s for r in poly.rootPrims for s in [r, *_iter_specs(r)] if "active" in s.ListInfoKeys()]
+    assert [str(s.path) for s in specs] == [TP] and specs[0].active is False  # one opinion for the whole tile
+    stage = Usd.Stage.Open(str(area / "scenes/unit/scene.usda"))
+    assert not stage.GetPrimAtPath(TP).IsActive() and not _active(stage, "way_1")
+    assert "way_" not in (area / "scenes/unit/scene.usda").read_text()  # scene.usda stays tiny
+    # the selection view switches the deactivated tile and its features back on (faded)
+    from scad_city import select as sel_mod
+    sel_mod.write_view(area / "view.usda", area / "scenes/unit/scene.usda")
+    assert _active(Usd.Stage.Open(str(area / "view.usda")), "way_1")

@@ -177,12 +177,10 @@ and only adds opinions on top, so re-importing never loses your work.
 
 over "World" {
     over "tiles" {
+        # the polygon's deactivations are not here but in the generated ./keep-polygon.usdc sublayer: whole tiles
+        #   over "t_ep09_np04" ( active = false  customData = { string selectedBy = "keep-polygon" } ) {}
+        # (or a layer scope, or only a tile's crossed features) outside the polygon
         over "t_ep01_nm03" {
-            over "ground" {
-                over "way_47175212" ( active = false
-                                      customData = { string selectedBy = "keep-polygon" } ) {}   # outside the polygon
-                ...
-            }
             over "industrial" {
                 over "rel_5182708" {                       # Nordelec: OSM says 4 levels, the real building has 8
                     custom double city:height = 33.6
@@ -211,8 +209,8 @@ over "World" {
 }
 ```
 
-`active = false` removes a prim and its generated geometry. The `selectedBy` tag tells `select --keep-polygon`
-which deactivations it owns, so manual choices survive a new polygon.
+`active = false` removes a prim and its generated geometry (a whole tile or layer scope when nothing in it is kept, so the
+selection stays small). The `selectedBy` tag tells `select --keep-polygon` which deactivations it owns, so manual choices survive a new polygon.
 
 The Nordelec override changes more than the height. The generator reads `city:levels`: with the 4 levels and 12.8 m of
 OSM it builds a plain metal-clad shed. With 8 levels it picks its `heritage_brick` style (the rule is

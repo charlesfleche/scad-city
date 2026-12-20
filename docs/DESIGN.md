@@ -108,7 +108,13 @@ drawing both). `usdrecord` renders `default` and what `--purposes` adds: `scad-c
    doubles up with them. View them with Display > Display Purposes > Guide or `render --guides`.
 2. **Selection layer** (`scenes/<area>/scene.usda`): sublayers `./osm.usda`; `scad-city select` edits it
    through USD (other opinions survive). Polygon-authored deactivations carry
-   `customData = {selectedBy = "keep-polygon"}` and are replaced by the next `--keep-polygon`;
+   `customData = {selectedBy = "keep-polygon"}` and are replaced by the next `--keep-polygon`. They live in the
+   generated sublayer `scenes/<area>/keep-polygon.usdc` (weaker than scene.usda, so hand edits win; binary because
+   a crossed tile still has ~10^5 outside features) and are authored at the coarsest level holding no kept
+   feature: an `over` with `active = false` on the whole tile `/World/tiles/<tile>`, else on a layer scope
+   `/World/tiles/<tile>/<layer>`, else per feature. An inactive tile drops its whole subtree from the build.
+   A feature is kept when inside the polygon, hand-added (`def` in scene.usda) or manually activated/deactivated;
+   to bring back a feature of a deactivated tile/scope, re-run `select` with another polygon;
    manual `--deactivate/--activate` are `selectedBy = "manual"` and win over the polygon.
    Keep rules: footprints fully inside (0.3 m), points by position, lines/landuse/water if they
    intersect (then clipped at plan time). `/World/boundary` (guide outline + `city:outline`, island meters) is the diorama slab
