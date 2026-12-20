@@ -175,16 +175,18 @@ def write_layer(path: str | Path, layer: str, items: list[dict], meta: dict):
 
 
 def add_lights(stage: Usd.Stage, root="/World"):
-    """Warm sun + soft sky dome."""
+    """Warm sun from the south-west (camera side, shadows fall to the north-east) + cool sky dome."""
     sun = UsdLux.DistantLight.Define(stage, f"{root}/lights/sun")
-    sun.CreateIntensityAttr(1.1)
-    sun.CreateColorAttr(Gf.Vec3f(1.0, 0.95, 0.85))
-    sun.CreateAngleAttr(2.0)
+    sun.CreateIntensityAttr(0.95)
+    sun.CreateColorAttr(Gf.Vec3f(1.0, 0.92, 0.80))
+    sun.CreateAngleAttr(1.0)
+    shadow = UsdLux.ShadowAPI.Apply(sun.GetPrim())
+    shadow.CreateShadowEnableAttr(True)
     xf = UsdGeom.Xformable(sun)
-    xf.AddRotateXYZOp().Set(Gf.Vec3f(-55, 0, -35))  # lights along -Z of its frame
+    xf.AddRotateXYZOp().Set(Gf.Vec3f(50, 0, -30))  # lights along -Z of its frame
     dome = UsdLux.DomeLight.Define(stage, f"{root}/lights/sky")
     dome.CreateIntensityAttr(0.45)
-    dome.CreateColorAttr(Gf.Vec3f(0.80, 0.90, 1.0))
+    dome.CreateColorAttr(Gf.Vec3f(0.70, 0.82, 1.0))
 
 
 def add_camera(stage: Usd.Stage, path: str, center, radius: float, elevation=50.0,
@@ -198,7 +200,7 @@ def add_camera(stage: Usd.Stage, path: str, center, radius: float, elevation=50.
     fov_v = 2 * math.atan((36.0 / aspect) / (2 * focal))
     fov_h = 2 * math.atan(36.0 / (2 * focal))
     dist = radius / math.sin(min(fov_v, fov_h) / 2)
-    cam.CreateClippingRangeAttr(Gf.Vec2f(max(1.0, dist - 2 * radius), dist + 2 * radius))
+    cam.CreateClippingRangeAttr(Gf.Vec2f(max(1.0, dist - 2 * radius), dist + 12 * radius))
     el, az = math.radians(elevation), math.radians(azimuth)
     # camera looks down its -Z; rotate X by (90 - el) to tilt down, then Z by azimuth
     pos = Gf.Vec3d(center[0] + dist * math.cos(el) * math.sin(az),
@@ -210,10 +212,27 @@ def add_camera(stage: Usd.Stage, path: str, center, radius: float, elevation=50.
     return cam
 
 
+def add_backdrop(stage: Usd.Stage, center, radius: float, z: float, color="#bcd3e8"):
+    """A big pastel 'table' under the diorama (Storm has no clear-color option, and this
+    keeps the background from rendering transparent/black)."""
+    from .palette import hex_color
+
+    r = radius * 8
+    cx, cy = center[0], center[1]
+    pts = np.array([(cx - r, cy - r, z), (cx + r, cy - r, z), (cx + r, cy + r, z), (cx - r, cy + r, z)],
+                   dtype=np.float32)
+    mesh = Mesh(pts, np.array([(0, 1, 2), (0, 2, 3)], dtype=np.int32),
+                np.tile([0, 0, 1], (4, 1)).astype(np.float32),
+                np.tile(np.array(hex_color(color), dtype=np.float32), (4, 1)))
+    UsdGeom.Xform.Define(stage, "/World/backdrop")
+    define_mesh(stage, "/World/backdrop/mesh", mesh)
+
+
 def add_cameras(stage: Usd.Stage, center, radius: float):
+    """`iso`: 3/4 diorama view (50 deg down, long lens, from the south-west); `top`: map view."""
     UsdGeom.Scope.Define(stage, "/World/cameras")
-    add_camera(stage, "/World/cameras/iso", center, radius, elevation=50, azimuth=0)
-    add_camera(stage, "/World/cameras/top", center, radius, elevation=89.9, azimuth=0, aspect=16 / 9)
+    add_camera(stage, "/World/cameras/iso", center, radius, elevation=48, azimuth=-12, focal=85)
+    add_camera(stage, "/World/cameras/top", center, radius * 1.15, elevation=89.9, azimuth=0, aspect=16 / 9)
 
 
 def write_scene(path: str | Path, layer_paths: list[str], center, radius: float, meta: dict):
@@ -226,6 +245,7 @@ def write_scene(path: str | Path, layer_paths: list[str], center, radius: float,
         root.subLayerPaths.append(rel(path, lp))
     add_cameras(stage, center, radius)
     add_lights(stage)
+    add_backdrop(stage, center, radius, -8.0 - 0.02)
     set_layer_meta(stage, meta)
     root.Save()
 
@@ -236,7 +256,7 @@ def triangle_counts(path: str | Path) -> dict:
     counts: dict[str, int] = {}
     world = stage.GetPrimAtPath("/World")
     for layer_prim in world.GetChildren():
-        if layer_prim.GetName() in ("cameras", "lights"):
+        if layer_prim.GetName() in ("cameras", "lights", "backdrop"):
             continue
         total = 0
         for p in Usd.PrimRange(layer_prim, Usd.TraverseInstanceProxies()):

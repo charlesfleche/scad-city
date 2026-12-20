@@ -186,7 +186,8 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
     all_targets = [str(scene)]
     for cam, png in (("iso", "scene"), ("top", "scene_top")):
         out = build / "renders" / f"{png}.png"
-        edges.append(f"build {out}: render {scene} | {asset_deps}\n  camera = /World/cameras/{cam}\n")
+        edges.append(f"build {out}: render {scene} | {asset_deps}\n  camera = /World/cameras/{cam}\n"
+                     f"  width = 1600\n")
         all_targets.append(str(out))
     stats = build / "stats.txt"
     edges.append(f"build {stats}: stats {scene} | {asset_deps}\n")
@@ -204,6 +205,7 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
 ninja_required_version = 1.7
 pool gpu
   depth = 1
+width = 1200
 rule asset
   command = {CMD} asset $in -o $usda
   description = ASSET $usda
@@ -220,7 +222,7 @@ rule sheet
   command = {CMD} sheet $type -n 12 --seed 0 -o $out
   description = SHEET $out
 rule render
-  command = {CMD} render $in -o $out --camera $camera
+  command = {CMD} render $in -o $out --camera $camera -w $width
   description = RENDER $out
   pool = gpu
 rule stats

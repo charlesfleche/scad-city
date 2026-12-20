@@ -71,15 +71,62 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
         xf.GetPrim().SetCustomDataByKey(usdio.META_KEY, usdio._to_usd_dict({"type": t.name, **meta}))
     gx0, gx1 = -cell / 2, (cols - 0.5) * cell
     gy0, gy1 = -(rows - 0.5) * cell, cell / 2
-    pad = cell * 0.3
-    plane = _quad(gx0 - pad, gy0 - pad, gx1 + pad, gy1 + pad, -0.02, hex_color("#cfc3a0"))
-    UsdGeom.Xform.Define(stage, "/World/ground")
-    usdio.define_mesh(stage, "/World/ground/mesh", plane)
     center = ((gx0 + gx1) / 2, (gy0 + gy1) / 2, 0)
-    radius = max(gx1 - gx0, gy1 - gy0) / 2 * 1.2
+    if t.kind == "aggregate":  # the sample carries its own diorama slab
+        floor = -8.0
+        radius = max(gx1 - gx0, gy1 - gy0) / 2 * 0.62
+    else:
+        floor = -SLAB
+        pad = cell * 0.12
+        _slab(stage, gx0 - pad, gy0 - pad, gx1 + pad, gy1 + pad, cell, cols, rows, gx0, gy1)
+        radius = math.hypot(gx1 - gx0 + 2 * pad, gy1 - gy0 + 2 * pad) / 2 * 0.62
+    UsdGeom.Scope.Define(stage, "/World/labels")
+    for i, (label, mesh, meta) in enumerate(items):
+        r, c = divmod(i, cols)
+        lp = UsdGeom.Xform.Define(stage, f"/World/labels/{label}")
+        lp.AddTranslateOp().Set(Gf.Vec3d(float(c * cell), float(-r * cell - cell * 0.42), 0.05))
+        lp.GetPrim().SetCustomDataByKey(usdio.META_KEY, usdio._to_usd_dict({"label": label, "type": t.name, **meta}))
     usdio.add_cameras(stage, center, radius)
     usdio.add_lights(stage)
+    usdio.add_backdrop(stage, center, radius, floor - 0.02)
     usdio.set_layer_meta(stage, {"command": command, "kind": "sheet", "type": t.name, "n": n,
                                  "seed": seed, "overrides": overrides})
     stage.GetRootLayer().Save()
     return sum(m.triangle_count for _, m, _ in items)
+
+
+SLAB = 1.2
+
+
+def _slab(stage, x0, y0, x1, y1, cell, cols, rows, gx0, gy1):
+    """Small diorama slab: earthy sides, light top with a checkerboard of cell tiles."""
+    soil, top = np.array(hex_color("#7a5a3c"), dtype=np.float32), hex_color("#e6dcc0")
+    tiles = [("#efe6cc", "#e1d6b6"), ]
+    pts, tri, nrm, col = [], [], [], []
+
+    def quad(p, n, c):
+        o = len(pts)
+        pts.extend(p)
+        nrm.extend([n] * 4)
+        col.extend([c] * 4)
+        tri.extend([(o, o + 1, o + 2), (o, o + 2, o + 3)])
+
+    z0, z1 = -SLAB, 0.0
+    quad([(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)], (0, 0, 1), top)
+    quad([(x0, y0, z0), (x0, y0, z1), (x1, y0, z1), (x1, y0, z0)], (0, -1, 0), soil)
+    quad([(x1, y0, z0), (x1, y0, z1), (x1, y1, z1), (x1, y1, z0)], (1, 0, 0), soil)
+    quad([(x1, y1, z0), (x1, y1, z1), (x0, y1, z1), (x0, y1, z0)], (0, 1, 0), soil)
+    quad([(x0, y1, z0), (x0, y1, z1), (x0, y0, z1), (x0, y0, z0)], (-1, 0, 0), soil)
+    for r in range(rows):
+        for c in range(cols):
+            if (r + c) % 2:
+                continue
+            cx, cy = c * cell, -r * cell
+            h = cell * 0.5
+            quad([(cx - h, cy - h, 0.01), (cx + h, cy - h, 0.01), (cx + h, cy + h, 0.01), (cx - h, cy + h, 0.01)],
+                 (0, 0, 1), hex_color(tiles[0][0]))
+    del tiles, gx0, gy1
+    mesh = Mesh(np.array(pts, dtype=np.float32), np.array(tri, dtype=np.int32),
+                np.array(nrm, dtype=np.float32), np.array(col, dtype=np.float32))
+    UsdGeom.Xform.Define(stage, "/World/ground")
+    usdio.define_mesh(stage, "/World/ground/mesh", mesh)

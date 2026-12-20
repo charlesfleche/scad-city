@@ -149,7 +149,7 @@ def scene(scene_json, layers, output):
     from .assetgen import argv
 
     m = json.loads(Path(scene_json).read_text())
-    usdio.write_scene(output, list(layers), m["center"], m["radius"] * 0.62,
+    usdio.write_scene(output, list(layers), m["center"], m["radius"] * 0.7,
                       {"command": argv(), "area": m["area"], "seed": m["seed"]})
 
 

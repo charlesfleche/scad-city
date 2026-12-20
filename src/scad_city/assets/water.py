@@ -1,13 +1,18 @@
-"""Water (canal, river): slabs sitting below the ground level."""
+"""Water (canal, river): turquoise water well below ground level, framed by stone walls."""
 
 from __future__ import annotations
 
 from shapely.ops import unary_union
 
-from .. import palette
+from ..palette import hex_color
 from ..mesh import extrude_geom
 from .base import AssetType, Part
-from .ground import rings_to_polygon
+from .ground import BANK, CANAL_BED, rings_to_polygon
+
+WATER = "#25c4c9"  # saturated turquoise
+STONE = "#b9b2a2"
+WATER_LEVEL = -1.3
+WALL_TOP = 0.05
 
 
 class Water(AssetType):
@@ -27,8 +32,12 @@ class Water(AssetType):
 
     def build_aggregate(self, shapes, params, variant, rng, extent, water):
         ext = rings_to_polygon(extent)
-        geom = unary_union([rings_to_polygon(s["rings"]) for s in shapes]).intersection(ext)
-        return [Part(s, palette.WATER) for s in extrude_geom(geom, -0.55, -0.3)]
+        wat = unary_union([rings_to_polygon(s["rings"]) for s in shapes]).buffer(0)
+        geom = wat.intersection(ext)
+        wall = wat.buffer(BANK).difference(wat).intersection(ext)
+        stone = hex_color(STONE)
+        return ([Part(s, stone) for s in extrude_geom(wall, CANAL_BED, WALL_TOP)]
+                + [Part(s, hex_color(WATER)) for s in extrude_geom(geom, CANAL_BED, WATER_LEVEL)])
 
     def sample(self, rng):
         return ([{"rings": [[(-40, -8), (40, -8), (40, 8), (-40, 8)]], "params": {}}],
