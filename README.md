@@ -505,6 +505,25 @@ downscaled to 1200 px and palette-quantized.
 - **Size:** the full area is about 3.9 M triangles and takes a while to build. The 1,800 sun frames are not rendered
   by default; `ninja sun_gif` renders 48 of them.
 
+## How this repository was made
+
+The code, docs and renders were written by Claude Code (Anthropic) in one overnight session, from a written brief
+and a few rounds of feedback from a human. Claude Opus 5.5 planned the work, reviewed it and checked the renders.
+Claude Sonnet 5.5 subagents wrote most of the code. Claude Haiku 5.5 did small jobs such as downloads.
+
+| | Estimate |
+|---|---|
+| Elapsed time | about 10.5 h of work, from the first commit (2026-12-19, 20:07 EST) to the last (2026-12-20, 06:38 EST) |
+| Model calls | about 1,860: Opus 191, Sonnet 1,617, Haiku 51 |
+| Output tokens | about 1.57 M: Opus 0.14 M, Sonnet 1.41 M, Haiku 0.01 M |
+| Input tokens | about 205 M, almost all of them read back from the prompt cache |
+| Cost at Claude API list prices | **about US$55–60**: Sonnet about $42–49, Opus about $11–12, Haiku under $0.10 |
+
+The token counts were added up from the session logs. The cost uses the
+[API list prices](https://platform.claude.com/docs/en/about-claude/pricing) of 2026-12-20. The range comes from the
+cache-write price, which is lower for 5-minute writes than for 1-hour writes. Computer time for builds and renders is
+not included.
+
 ## Credits and licenses
 
 - Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the
