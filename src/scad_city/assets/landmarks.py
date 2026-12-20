@@ -176,7 +176,7 @@ def lattice(m, color, p0, p1, w0, w1, bays, bar=0.12, ring=True, diag=True, lit=
 class FiveRoses(Landmark):
     """The red FARINE / FIVE ROSES sign (1948) on the roof of the Ogilvie grain elevator, Pointe-du-Moulin."""
 
-    view = (120, 14, 48, 50)  # close-up camera: (distance m, elevation deg, target height m, focal mm)
+    view = (190, 10, 40, 45)  # close-up camera: (distance m, elevation deg, target height m, focal mm)
     name = "landmark_five_roses"
     variant_count = 2
     variant_names = ["red", "red_green_flour"]  # red_green_flour: the 1960s-70s tint of the sign (green FARINE, red FIVE ROSES)
@@ -184,50 +184,48 @@ class FiveRoses(Landmark):
 
     def build(self, params, variant, rng):
         m = Model()
-        concrete, concrete_d = c("#cfc8ba"), c("#b3ab9b")
-        steel, dark = c("#4a505c"), c("#2c3038")
-        red, glow_red = c("#e0262b"), c("#ff3030")
+        concrete, concrete_d = c("#e4e0d6"), c("#c4beb0")
+        steel, dark = c("#59606e"), c("#2c3038")
+        red, glow_red = c("#ff2a2a"), c("#ff3a30")
         letters_top = c("#2f9b52") if variant == 1 else red
         glow_top = c("#4dff7f") if variant == 1 else glow_red
-        # the grain elevator: a bank of 4 x 2 silos, a headhouse on top, a low workhouse around the base
-        m.box(concrete_d, -17, 17, -10, 10, 0, 6)
-        for i in range(4):
+        # the grain elevator: a wide low workhouse, a bank of 5 x 2 tall silos, a big headhouse on top
+        m.box(concrete_d, -24, 24, -13, 13, 0, 9)
+        for k in range(10):  # tall vertical bays of the workhouse
+            m.box(concrete, -23.5 + k * 5.2, -21.6 + k * 5.2, -13.2, -12.9, 0.5, 8.4)
+        for i in range(5):
             for j in range(2):
-                cx, cy = -11.7 + i * 7.8, -3.9 + j * 7.8
-                m.cyl(concrete, cx, cy, 3.9, 3.9, 5.5, 33, n=14)
-                m.cyl(concrete_d, cx, cy, 4.0, 4.0, 32.0, 33.0, n=14)  # top band
-        m.box(concrete, -16, 16, -8.3, 8.3, 33, 41)  # headhouse
-        m.box(concrete_d, -16.4, 16.4, -8.7, 8.7, 41, 41.8)  # roof slab
-        for k in range(8):  # window slits of the headhouse (dark)
-            x = -14 + k * 4.0
-            for sy in (-8.35, 8.35):
-                m.box(dark, x - 0.6, x + 0.6, sy - 0.05 if sy < 0 else sy - 0.02, sy + 0.02 if sy < 0 else sy + 0.05, 35.0, 39.0)
-        for k in range(8):  # vertical ribs of the silos' lower workhouse
-            m.box(concrete, -17.4 + k * 4.97, -16.6 + k * 4.97, -10.4, -10.0, 0, 6.2)
-        # sign frame: a steel lattice panel standing on the roof, letters both sides
-        z0, W, Hs = 41.8, 40.0, 11.6
+                cx, cy = -16.0 + i * 8.0, -4.2 + j * 8.4
+                m.cyl(concrete, cx, cy, 4.1, 4.1, 8.5, 44, n=16)
+                m.cyl(concrete_d, cx, cy, 4.2, 4.2, 41.0, 44.0, n=16)  # top band
+                m.cyl(concrete_d, cx, cy, 4.2, 4.2, 20.0, 20.6, n=16)  # mid band
+        m.box(concrete, -21, 21, -10.5, 10.5, 44, 56)  # headhouse
+        m.box(concrete_d, -21.6, 21.6, -11.1, 11.1, 56, 57)  # roof slab
+        for k in range(9):  # window slits of the headhouse (dark)
+            x = -18 + k * 4.5
+            for sy in (-10.55, 10.55):
+                m.box(dark, x - 0.7, x + 0.7, sy - 0.05 if sy < 0 else sy - 0.02, sy + 0.02 if sy < 0 else sy + 0.05, 47.0, 53.5)
+        # sign: an OPEN steel lattice (sky shows through), red letters on it
+        z0, W, Hs = 57.0, 46.0, 17.0
         for x in (-W / 2, -W / 4, 0, W / 4, W / 2):  # legs
-            m.bar(steel, (x, -0.6, z0), (x, -0.6, z0 + 2.2), 0.45)
-            m.bar(steel, (x, 0.6, z0), (x, 0.6, z0 + 2.2), 0.45)
-        zb = z0 + 2.2
-        m.bar(steel, (-W / 2, 0, zb), (W / 2, 0, zb), 0.5, 0.9)  # bottom girder
-        m.bar(steel, (-W / 2, 0, zb + Hs), (W / 2, 0, zb + Hs), 0.4, 0.5)
-        n = 10
+            m.bar(steel, (x, 0, z0), (x, 0, z0 + 2.5), 0.7)
+        zb = z0 + 2.5
+        m.bar(steel, (-W / 2, 0, zb), (W / 2, 0, zb), 0.6, 1.1)
+        m.bar(steel, (-W / 2, 0, zb + Hs), (W / 2, 0, zb + Hs), 0.5, 0.6)
+        n = 8
         for i in range(n + 1):
             x = -W / 2 + W * i / n
-            m.bar(steel, (x, 0, zb), (x, 0, zb + Hs), 0.4, 0.4)
+            m.bar(steel, (x, 0, zb), (x, 0, zb + Hs), 0.45, 0.45)
             if i < n:
                 m.bar(steel, (x, 0, zb), (x + W / n, 0, zb + Hs), 0.3, 0.3)
                 m.bar(steel, (x + W / n, 0, zb), (x, 0, zb + Hs), 0.3, 0.3)
-        m.box(c("#262a31"), -W / 2 + 0.4, W / 2 - 0.4, -0.3, 0.3, zb + 0.4, zb + Hs - 0.4)  # solid backing: the two faces do not show through
-        # letters: FARINE above FIVE ROSES, readable from both sides
-        Ht = 4.0
-        for side, ny in ((1, 1.0), (-1, -1.0)):
-            ex = (-side, 0.0, 0.0)  # seen from +Y the text reads toward -X
-            yy = ny * 0.62
-            text(m, letters_top, "FARINE", (0.0, yy, zb + Hs - 0.9 - Ht), ex, (0, 0, 1), (0, ny, 0), Ht, 0.5,
-                 thick=0.13 * Ht, lit_color=glow_top)
-            text(m, red, "FIVE ROSES", (0.0, yy, zb + 0.9), ex, (0, 0, 1), (0, ny, 0), Ht, 0.5, thick=0.13 * Ht, lit_color=glow_red)
+        # letters in front of the lattice: FARINE above FIVE ROSES (they read from +Y; the back sees the lattice)
+        Ht = 6.4
+        yy = 0.9
+        ex = (-1.0, 0.0, 0.0)  # seen from +Y the text reads toward -X
+        text(m, letters_top, "FARINE", (0.0, yy, zb + Hs - 1.3 - Ht), ex, (0, 0, 1), (0, 1, 0), Ht, 0.9,
+             thick=0.2 * Ht, lit_color=glow_top, lit_grow=0.15)
+        text(m, red, "FIVE ROSES", (0.0, yy, zb + 1.3), ex, (0, 0, 1), (0, 1, 0), Ht, 0.9, thick=0.2 * Ht, lit_color=glow_red, lit_grow=0.15)
         return m.parts()
 
 
@@ -235,21 +233,21 @@ class FiveRoses(Landmark):
 class MontRoyalCross(Landmark):
     """The 31.4 m steel lattice cross (1924) on the summit. Lit by 158 LEDs: white, purple for a papal conclave."""
 
-    view = (62, 8, 16, 35)  # close-up camera: (distance m, elevation deg, target height m, focal mm)
+    view = (80, 5, 22, 35)  # close-up camera: (distance m, elevation deg, target height m, focal mm)
     name = "landmark_cross"
     variant_count = 3
     variant_names = ["day", "lit_white", "lit_purple"]
 
     def build(self, params, variant, rng):
         m = Model()
-        steel = c("#c3c9d2")
+        steel = c("#d9dfe9")
         glow = (None, c("#ffffff"), c("#b45cff"))[variant]
         m.box(c("#a39d90"), -2.2, 2.2, -2.2, 2.2, 0, 0.9)  # concrete footing
         m.box(c("#b8b2a4"), -1.7, 1.7, -1.7, 1.7, 0.9, 1.3)
         H = 31.4
-        lattice(m, steel, (0, 0, 1.2), (0, 0, H), 2.6, 1.3, 20, bar=0.26, lit=glow)  # shaft
+        lattice(m, steel, (0, 0, 1.2), (0, 0, H), 2.8, 1.5, 16, bar=0.45, lit=glow)  # shaft
         zc = 22.6  # the crossbar is at about 3/4 of the height
-        lattice(m, steel, (-5.5, 0, zc), (5.5, 0, zc), 1.2, 1.2, 8, bar=0.24, lit=glow)
+        lattice(m, steel, (-5.5, 0, zc), (5.5, 0, zc), 1.4, 1.4, 6, bar=0.4, lit=glow)
         m.box(steel, -0.9, 0.9, -0.9, 0.9, zc - 0.9, zc + 0.9)  # the junction
         m.cyl(steel, 0, 0, 0.25, 0.0, H, H + 1.0, n=6)
         return m.parts()
@@ -326,7 +324,7 @@ class ArchambaultSign(Landmark):
     """The 12 m vertical Art Deco neon sign of Archambault Musique (1930), lyre on top, at Berri / Sainte-Catherine.
     A blade sign: it sticks out of the facade (the facade is the plane y = 0, the front +Y is the street)."""
 
-    view = (42, 16, 20, 40)
+    view = (30, 14, 17, 40)
     view_az = 25.0  # seen from the side of the blade (-X), not edge-on  # close-up camera: (distance m, elevation deg, target height m, focal mm)
     name = "landmark_archambault"
     variant_count = 2
@@ -377,18 +375,17 @@ class ArchambaultSign(Landmark):
 
 
 # ---- 5. Rainbow balls over Sainte-Catherine Est ----------------------------------------------
-RAINBOW = {"pink": ("#ff4fa3", "#ff7ec0", "#e0328a"), "red": ("#e8312f", "#ff5a4f", "#c42020"),
-           "orange": ("#ff8a1f", "#ffa84f", "#e0700f"), "yellow": ("#ffd21f", "#ffe55a", "#e6b800"),
-           "green": ("#2fbf4a", "#5fd870", "#1f9a38"), "blue": ("#2f7de8", "#5fa0ff", "#1f5fc2"),
-           "violet": ("#8a45d8", "#a875f0", "#6a2eb0")}
+RAINBOW = {"pink": ("#ff4fa3",), "red": ("#e8312f",), "orange": ("#ff8a1f",), "yellow": ("#ffd21f",),
+           "green": ("#2fbf4a",), "blue": ("#2f7de8",), "violet": ("#8a45d8",)}
+ORDER = ["red", "orange", "yellow", "green", "blue", "violet", "pink"]
 
 
 class RainbowBalls(Landmark):
     """One 20 m span of the "18 nuances de gai" installation (Claude Cormier, 2011-2019): strands of balls hung above the
-    pedestrian Sainte-Catherine Est between Berri and Papineau (about 1 km). Rows run along +Y; variants = color bands."""
+    pedestrian Sainte-Catherine Est between Berri and Papineau (about 1 km). Rows run along +Y; variants rotate the order of the color bands."""
 
     view_one = True  # one close-up camera for the whole string of spans
-    view = (34, 10, 5, 35)  # close-up camera: (distance m, elevation deg, target height m, focal mm)
+    view = (44, 30, 4, 35)  # close-up camera: (distance m, elevation deg, target height m, focal mm)
     name = "landmark_rainbow_balls"
     variant_names = [*RAINBOW, "stripes"]
     variant_count = 8
@@ -407,45 +404,48 @@ class RainbowBalls(Landmark):
             m.tube(wire, (-6.2, sy, 7.55), (6.2, sy, 7.55), 0.03, n=3)
         names = list(RAINBOW)
         for ri, x in enumerate(rows):
-            if variant < len(names):
-                cols = [c(h) for h in RAINBOW[names[variant]]]
-                base = cols[ri % 3]
-            else:  # "stripes": one hue per row, the pride flag across the street
-                base = c(RAINBOW[["red", "orange", "yellow", "green", "blue", "violet", "pink"][ri]][0])
+            # every span shows the whole rainbow, one hue per row across the street; the variant rotates the band order
+            off = ORDER.index(names[variant]) if variant < len(names) else 0
+            base = c(RAINBOW[ORDER[(ri + off) % 7]][0])
             ny = int(L / 0.6)
             for k in range(ny + 1):
                 y = -L / 2 + k * L / ny
                 zc = 5.7 - 0.55 * math.sin(math.pi * (k / ny) * 2 + ri * 0.9) - 0.5 * ((k % 3) == 0)
                 zw = 7.3 - 0.25 * math.sin(math.pi * k / ny)  # the sagging row cable
                 m.tube(wire, (x, y, zw), (x, y, zc + 0.2), 0.012, n=3, caps=False)
-                m.blob(base, (x, y, zc), 0.3, 0.3, 0.3, n=6, rings=3)
+                m.blob(base, (x, y, zc), 0.42, 0.42, 0.42, n=6, rings=3)
             m.tube(wire, (x, -L / 2, 7.4), (x, L / 2, 7.4), 0.02, n=3, caps=False)
         return m.parts()
 
 
 # ---- 5b. Rainbow masts at Beaudry -------------------------------------------------------------
 class RainbowMasts(Landmark):
-    """The six rainbow-colored pillars above the entrance of Beaudry metro station (Sainte-Catherine Est): a low white
-    plinth and six tall square masts, red to violet, with glowing tips."""
+    """The six rainbow-colored pillars of the Beaudry metro entrance (1255 Sainte-Catherine Est): a small glassed pavilion
+    with six slim square masts, red to violet, rising from its roof over the doors."""
 
-    view = (34, 8, 11, 35)  # close-up camera: (distance m, elevation deg, target height m, focal mm)
+    view = (40, 35, 4, 35)  # close-up camera: (distance m, elevation deg, target height m, focal mm)
+    view_az = 180.0  # from the south side of the street
     name = "landmark_rainbow_masts"
     variant_count = 1
     variant_names = ["six_masts"]
-    params = [*PLACEMENT, Param("mount", float, 5.0, "Height of the plinth above the street (the station roof, m)", range=(5.0, 5.0))]
+    params = [*PLACEMENT, Param("mount", float, 0.0, "Height of the pavilion base above the street (m)", range=(0.0, 0.0))]
 
     def build(self, params, variant, rng):
         m = Model()
-        z0 = float(params.get("mount", 5.0))
-        m.box(c("#e9e6df"), -4.2, 4.2, -1.5, 1.5, z0, z0 + 0.5)
+        z0 = float(params.get("mount", 0.0))
+        steel, glass = c("#d9dde3"), c("#7fa8c4")
+        m.box(c("#bdb8ae"), -4.6, 4.6, -2.6, 2.6, z0, z0 + 0.3)  # paving apron
+        m.box(glass, -4.0, 4.0, -2.0, 2.0, z0 + 0.3, z0 + 3.6)  # the glassed entrance
+        for x in (-4.0, -2.0, 0.0, 2.0, 4.0):
+            m.box(steel, x - 0.1, x + 0.1, -2.1, -1.9, z0 + 0.3, z0 + 3.6)
+        m.box(steel, -4.3, 4.3, -2.3, 2.3, z0 + 3.6, z0 + 3.9)  # roof slab
         cols = ["#e8312f", "#ff8a1f", "#ffd21f", "#2fbf4a", "#2f7de8", "#8a45d8"]
         for i, h in enumerate(cols):
             x = -3.0 + i * 1.2
             col = c(h)
-            m.box(col, x - 0.38, x + 0.38, -0.38, 0.38, z0 + 0.5, z0 + 8.2)
-            m.box(shade(col, 0.8), x - 0.42, x + 0.42, -0.42, 0.42, z0 + 0.5, z0 + 1.0)
-            m.cyl(col, x, 0, 0.45, 0.05, z0 + 8.2, z0 + 8.9, n=4, rot=math.pi / 4)  # pyramid tip
-            m.lit.box(col, x - 0.4, x + 0.4, -0.4, 0.4, z0 + 7.4, z0 + 8.2)  # glowing top (any lit color)
+            m.box(col, x - 0.28, x + 0.28, -0.28, 0.28, z0 + 3.9, z0 + 9.5)
+            m.cyl(col, x, 0, 0.34, 0.04, z0 + 9.5, z0 + 10.1, n=4, rot=math.pi / 4)  # pyramid tip
+            m.lit.box(col, x - 0.3, x + 0.3, -0.3, 0.3, z0 + 8.4, z0 + 9.5)  # glowing top (any lit color)
         return m.parts()
 
 
@@ -499,12 +499,12 @@ class PeckBuilding(BuildingBase):
         for ed in ([e] if longest.idx == e.idx else [e, longest]):
             oo = edge_point(ed, ed.L / 2)
             t3, n3 = (ed.t[0], ed.t[1], 0.0), (ed.n[0], ed.n[1], 0.0)
-            Hl = 2.8
+            Hl = 3.8
             w = text_width("UBISOFT", Hl)
             base = (oo[0] - ed.n[0] * 1.6, oo[1] - ed.n[1] * 1.6, ctx.h + 1.0)
             for sx in (-w / 2 + 1.0, 0.0, w / 2 - 1.0):
                 px, py = base[0] + t3[0] * sx, base[1] + t3[1] * sx
-                m.bar((0.55, 0.57, 0.6), (px, py, ctx.h + 0.4), (px, py, ctx.h + 1.4), 0.25)
+                m.bar((0.55, 0.57, 0.6), (px, py, ctx.h + 0.4), (px, py, ctx.h + 1.4), 0.3)
             text(m, (1, 1, 1), "UBISOFT", base, t3, (0, 0, 1), n3, Hl, 0.35, lit_color=(0.85, 0.93, 1.0), lit_grow=0.05)
         for r in m.parts():
             parts.append(r)
