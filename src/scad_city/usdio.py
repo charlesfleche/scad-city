@@ -247,6 +247,24 @@ def add_camera(stage: Usd.Stage, path: str, center, radius: float, elevation=50.
     return cam
 
 
+def add_camera_spec(stage: Usd.Stage, path: str, spec: dict, aspect=16 / 9):
+    """A camera from `cameras.plan_cameras`: eye, target (local meters), focal length, clipping range."""
+    cam = UsdGeom.Camera.Define(stage, path)
+    cam.CreateFocalLengthAttr(spec["focal"])
+    cam.CreateHorizontalApertureAttr(36.0)
+    cam.CreateVerticalApertureAttr(36.0 / aspect)
+    cam.CreateClippingRangeAttr(Gf.Vec2f(spec["near"], spec["far"]))
+    ex, ey, ez = spec["eye"]
+    dx, dy, dz = (spec["target"][i] - spec["eye"][i] for i in range(3))
+    az = math.degrees(math.atan2(-dx, dy))  # camera at target + (sin az, -cos az) * d
+    down = math.degrees(math.atan2(-dz, math.hypot(dx, dy)))  # degrees below the horizon
+    xf = UsdGeom.Xformable(cam)
+    xf.AddTranslateOp().Set(Gf.Vec3d(ex, ey, ez))
+    xf.AddRotateZOp().Set(az)
+    xf.AddRotateXOp().Set(90 - down)
+    return cam
+
+
 def add_backdrop(stage: Usd.Stage, center, radius: float, z: float, color="#bcd3e8"):
     """A big pastel 'table' under the diorama (Storm has no clear-color option, and this
     keeps the background from rendering transparent/black)."""
@@ -261,6 +279,19 @@ def add_backdrop(stage: Usd.Stage, center, radius: float, z: float, color="#bcd3
                 np.tile(np.array(hex_color(color), dtype=np.float32), (4, 1)))
     UsdGeom.Xform.Define(stage, "/World/backdrop")
     define_mesh(stage, "/World/backdrop/mesh", mesh)
+    # a sky wall around the table with the same flat +Z normals: low cameras see no white void at the horizon
+    h = r * 1.5
+    corners = [(cx - r, cy - r), (cx + r, cy - r), (cx + r, cy + r), (cx - r, cy + r)]
+    wp, wt = [], []
+    for i in range(4):
+        (xa, ya), (xb, yb) = corners[i], corners[(i + 1) % 4]
+        k = len(wp)
+        wp += [(xa, ya, z), (xb, yb, z), (xb, yb, z + h), (xa, ya, z + h)]
+        wt += [(k, k + 1, k + 2), (k, k + 2, k + 3), (k, k + 2, k + 1), (k, k + 3, k + 2)]
+    wall = Mesh(np.array(wp, dtype=np.float32), np.array(wt, dtype=np.int32),
+                np.tile([0, 0, 1], (len(wp), 1)).astype(np.float32),
+                np.tile(np.array(hex_color(color), dtype=np.float32), (len(wp), 1)))
+    define_mesh(stage, "/World/backdrop/wall", wall)
 
 
 def _fit_radius(a: float, b: float, focal: float, aspect: float = 16 / 9) -> float:
@@ -270,10 +301,15 @@ def _fit_radius(a: float, b: float, focal: float, aspect: float = 16 / 9) -> flo
     return 1.06 * max(b, a * math.sin(fov_v / 2) / math.sin(fov_h / 2))
 
 
-def add_cameras(stage: Usd.Stage, center, radius: float, focus=None, rect=None, street=None):
-    """`iso`: 3/4 diorama view (50 deg down, long lens, from the south-west); `top`: map view."""
+def add_cameras(stage: Usd.Stage, center, radius: float, focus=None, rect=None, street=None, cams=None):
+    """`iso`: 3/4 diorama view (50 deg down, long lens, from the south-west); `top`: map view.
+    `cams` ({name: spec} from `cameras.plan_cameras`) replaces the framing of those and adds the beauty cameras."""
     UsdGeom.Scope.Define(stage, "/World/cameras")
-    if rect and rect[0] > 1.6 * rect[1]:
+    for name, spec in (cams or {}).items():
+        add_camera_spec(stage, f"/World/cameras/{name}", spec)
+    if cams and "iso" in cams:
+        pass
+    elif rect and rect[0] > 1.6 * rect[1]:
         # elongated area: turn the cameras so the long axis runs along the image width
         a, b, ang = rect
         az = ang - 180 if ang > 90 else ang
@@ -290,7 +326,7 @@ def add_cameras(stage: Usd.Stage, center, radius: float, focus=None, rect=None, 
 
 
 def write_scene(path: str | Path, layer_paths: list[str], selection: str | Path, center, radius: float,
-                meta: dict, focus=None, rect=None, street=None):
+                meta: dict, focus=None, rect=None, street=None, cams=None):
     """Scene root: sublayers (generated layers, then the selection layer, which in turn sublayers
     osm.usda), cameras, lights. Only this root layer is strongest, so cameras etc. live here."""
     stage = new_stage(path)
@@ -299,7 +335,7 @@ def write_scene(path: str | Path, layer_paths: list[str], selection: str | Path,
     root = stage.GetRootLayer()
     for lp in [*layer_paths, selection]:  # first = strongest
         root.subLayerPaths.append(rel(path, lp))
-    add_cameras(stage, center, radius, focus, rect, street)
+    add_cameras(stage, center, radius, focus, rect, street, cams)
     add_lights(stage)
     add_backdrop(stage, center, radius, -8.0 - 0.02)
     set_layer_meta(stage, meta)

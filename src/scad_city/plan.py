@@ -180,6 +180,7 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
 
     streets = street_union(by_type.get("road", []))  # active roads, also just outside the boundary
     edges: list[str] = []
+    blds: list[dict] = []  # building footprints + heights for the automatic cameras
     layer_items: dict[str, list[dict]] = {l: [] for l in registry.layers()}
     phonies: dict[str, list[str]] = {}
     counts = {}
@@ -259,6 +260,8 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                 params["footprint"] = _rings([list(rel_poly.exterior.coords)[:-1]]
                                              + [list(r.coords)[:-1] for r in rel_poly.interiors])
                 if name.startswith("building"):
+                    blds.append({"id": s.id, "type": name, "poly": poly,
+                                 "height": float(params.get("height") or 10.0)})
                     fr = street_front(poly, streets)
                     if fr:
                         for k in ("front_pt", "side_pt"):
@@ -300,9 +303,13 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     # many civic buildings: look at the largest one that is not a huge slab (church/school, not an arena)
     civic = [p.centroid for p in ([q for q in civic_polys if q.area < 4000][:1] if len(civic_polys) > 4 else civic_polys)]
     focus = [_r(sum(p.x for p in civic) / len(civic)), _r(sum(p.y for p in civic) / len(civic))] if civic else center
+    from .cameras import plan_cameras
+    wpolys = [Polygon(g.rings[0], g.rings[1:]).buffer(0) for g in culled.get("water", []) if g.kind == "polygon"]
+    cameras = plan_cameras(ext_poly, sorted(blds, key=lambda b: b["id"]),
+                           [w for w in wpolys if w.geom_type == "Polygon" and not w.is_empty])
     sj = build / "params" / "scene.json"
     write_json_if_changed(sj, {"area": area, "seed": seed, "center": [_r(v) for v in center],
-                               "radius": _r(radius), "rect": rect, "focus": focus, "layers": list(layer_items),
+                               "radius": _r(radius), "rect": rect, "focus": focus, "cameras": cameras, "layers": list(layer_items),
                                "selection": str(scene_path)})
     scene = build / "scene" / "scene.usda"
     asset_deps = " ".join(f"assets_{n}" for n in phonies)
@@ -312,7 +319,8 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     for n, outs in phonies.items():
         edges.append(f"build assets_{n}: phony {' '.join(outs)}\n")
     all_targets = [str(scene)]
-    for cam, png in (("iso", "scene"), ("top", "scene_top"), ("close", "scene_close"), ("close_street", "scene_close_street")):
+    for cam, png in (("iso", "scene"), ("top", "scene_top"), ("close", "scene_close"), ("close_street", "scene_close_street"),
+                     *((c, f"scene_{c}") for c in cameras if c not in ("iso", "top"))):
         out = build / "renders" / f"{png}.png"
         edges.append(f"build {out}: render {scene} | {asset_deps} {src}\n  camera = /World/cameras/{cam}\n"
                      f"  width = 1600\n")
