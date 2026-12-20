@@ -97,3 +97,12 @@ def test_skip_relation():
     assert pbf.skip_relation({"type": "boundary", "boundary": "administrative"})
     assert not pbf.skip_relation({"type": "multipolygon", "landuse": "forest"})
     assert not pbf.skip_relation({"type": "boundary", "boundary": "protected_area"})
+
+
+def test_scan_cache_and_island_clip(tiny, tmp_path):
+    cache = tmp_path / "scan.pkl"
+    a = pbf.extract(tiny, tmp_path / "a", tmp_path / "a.json", scan_cache=cache)
+    assert cache.exists()
+    b = pbf.extract(tiny, tmp_path / "b", tmp_path / "b.json", scan_cache=cache)  # second run reuses the scan
+    assert a["tiles"] == b["tiles"] and a["unique"] == b["unique"]
+    assert all(grid.parse_tile_name(f.stem) in set(grid.tiles_in_bbox(grid.ISLAND_BBOX)) for f in (tmp_path / "a").glob("*.json"))

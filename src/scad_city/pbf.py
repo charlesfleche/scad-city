@@ -29,6 +29,7 @@ from shapely.ops import polygonize, unary_union
 
 from . import grid
 
+BIG_RELATION_NODES = 20000  # above this many member nodes, a tile only gets the member ways that touch it
 MARGIN = 50.0  # meters a tile is grown by when selecting elements
 OUT_DIR = Path("build/osm/montreal")
 META = Path("build/osm/montreal.meta.json")
@@ -61,11 +62,13 @@ class Scan:
     """What the passes collect."""
 
     def __init__(self, bbox):
+        self.bbox = tuple(bbox)
         self.s, self.w, self.n, self.e = bbox
         self.loc: dict[int, tuple[float, float]] = {}
         self.ntags: dict[int, dict] = {}  # tagged nodes inside the bbox
         self.ways: dict[int, tuple[list[int], dict]] = {}
         self.rels: dict[int, tuple[list[tuple[str, int, str]], dict]] = {}
+        self.big: set[int] = set()
         self.stats = {"nodes_scanned": 0, "ways_scanned": 0, "relations_scanned": 0}
 
     def inside(self, lat, lon) -> bool:
@@ -146,6 +149,8 @@ class Tiler:
     def __init__(self, sc: Scan, margin: float = MARGIN):
         self.sc, self.margin = sc, margin
         self.proj = grid.projection()
+        ts = grid.tiles_in_bbox(sc.bbox)
+        self.island = (min(i for i, _ in ts), min(j for _, j in ts), max(i for i, _ in ts), max(j for _, j in ts))
         self.ky, self.kx, self.lat0, self.lon0 = self.proj.ky, self.proj.kx, grid.ORIGIN_LAT, grid.ORIGIN_LON
 
     def local(self, lat, lon):
@@ -153,12 +158,15 @@ class Tiler:
 
     def _range(self, minx, miny, maxx, maxy):
         m, S = self.margin, grid.SIZE
-        return (math.floor((minx - m) / S), math.floor((miny - m) / S),
-                math.floor((maxx + m) / S), math.floor((maxy + m) / S))
+        a, b, c, d = self.island  # clip to the island: a river that runs 500 km on must not make 500 km of tiles
+        return (max(a, math.floor((minx - m) / S)), max(b, math.floor((miny - m) / S)),
+                min(c, math.floor((maxx + m) / S)), min(d, math.floor((maxy + m) / S)))
 
     def tiles_of_geom(self, geom) -> list[tuple[int, int]]:
         """Tiles whose margin-grown square intersects the shapely geometry."""
         i0, j0, i1, j1 = self._range(*geom.bounds)
+        if i0 > i1 or j0 > j1:
+            return []
         if i0 == i1 and j0 == j1:
             return [(i0, j0)]
         cand = [(i, j) for j in range(j0, j1 + 1) for i in range(i0, i1 + 1)]
@@ -214,7 +222,7 @@ def assign(sc: Scan, margin: float = MARGIN) -> dict[tuple[int, int], dict]:
     out: dict[tuple[int, int], dict] = {}
 
     def slot(t):
-        return out.setdefault(t, {"nodes": set(), "ways": set(), "rels": set()})
+        return out.setdefault(t, {"nodes": set(), "ways": set(), "rels": set(), "part": set()})
 
     member_ways = {r for members, _ in sc.rels.values() for t, r, _ in members if t == "w"}
     for nid in sc.ntags:
@@ -226,8 +234,15 @@ def assign(sc: Scan, margin: float = MARGIN) -> dict[tuple[int, int], dict]:
         for t in tl.tiles_of_way(refs):
             slot(t)["ways"].add(wid)
     for rid, (members, tags) in sc.rels.items():
-        for t in tl.tiles_of_relation(members):
+        tiles = tl.tiles_of_relation(members)
+        for t in tiles:
             slot(t)["rels"].add(rid)
+        if sum(len(sc.ways[r][0]) for k, r, _ in members if k == "w" and r in sc.ways) > BIG_RELATION_NODES:
+            sc.big.add(rid)  # a river or a huge park: only the member ways that touch the tile go in
+            for k, r, _ in members:
+                if k == "w" and r in sc.ways:
+                    for t in tl.tiles_of_way(sc.ways[r][0]):
+                        slot(t)["part"].add(r)
     return out
 
 
@@ -246,7 +261,8 @@ def tile_elements(sc: Scan, ids: dict) -> list[dict]:
     for rid in ids["rels"]:
         for t, r, _ in sc.rels[rid][0]:
             if t == "w" and r in sc.ways:
-                ways.add(r)
+                if rid not in sc.big or r in ids["part"]:
+                    ways.add(r)
             elif t == "n" and r in sc.loc:
                 nodes.add(r)
     for wid in ways:
@@ -262,15 +278,27 @@ def tile_elements(sc: Scan, ids: dict) -> list[dict]:
         members, tags = sc.rels[rid]
         els.append({"type": "relation", "id": rid, "members": [
             {"type": {"n": "node", "w": "way"}[t], "ref": r, "role": role} for t, r, role in members
-            if (t == "w" and r in sc.ways) or (t == "n" and r in sc.loc)], "tags": tags})
+            if (t == "w" and r in ways) or (t == "n" and r in sc.loc)], "tags": tags})
     return els
 
 
 def extract(pbf: str | Path, out_dir: str | Path = OUT_DIR, meta_path: str | Path = META,
-            bbox=grid.ISLAND_BBOX, margin: float = MARGIN) -> dict:
+            bbox=grid.ISLAND_BBOX, margin: float = MARGIN, scan_cache=None) -> dict:
     """Cut `pbf` into tile files; returns the meta dict that is also written to `meta_path`."""
     pbf, out_dir = Path(pbf), Path(out_dir)
-    sc = scan(pbf, bbox)
+    sc = None
+    if scan_cache and Path(scan_cache).exists() and Path(scan_cache).stat().st_mtime > pbf.stat().st_mtime:
+        import pickle
+        sc = pickle.loads(Path(scan_cache).read_bytes())
+        if sc.bbox != tuple(bbox):
+            sc = None
+        else:
+            _log(f"reusing the scan {scan_cache}")
+    if sc is None:
+        sc = scan(pbf, bbox)
+        if scan_cache:
+            import pickle
+            Path(scan_cache).write_bytes(pickle.dumps(sc, protocol=5))
     _log("assigning elements to tiles")
     tiles = assign(sc, margin)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -279,7 +307,10 @@ def extract(pbf: str | Path, out_dir: str | Path = OUT_DIR, meta_path: str | Pat
     totals = {"node": 0, "way": 0, "relation": 0}
     size = 0
     files = {}
+    island = set(grid.tiles_in_bbox(bbox))  # long ways and relations reach tiles far outside the island
     for (i, j), ids in sorted(tiles.items()):
+        if (i, j) not in island:
+            continue
         els = tile_elements(sc, ids)
         counts = {t: sum(e["type"] == t for e in els) for t in totals}
         if not (counts["way"] or counts["relation"] or ids["nodes"]):

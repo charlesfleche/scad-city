@@ -93,7 +93,8 @@ def extract(pbf_file, area):
     """Cut a Geofabrik PBF into one Overpass-format JSON file per 1 km island tile."""
     from . import pbf
 
-    m = pbf.extract(pbf_file, Path("build/osm") / area, Path("build/osm") / f"{area}.meta.json")
+    m = pbf.extract(pbf_file, Path("build/osm") / area, Path("build/osm") / f"{area}.meta.json",
+                    scan_cache=Path(pbf_file).with_suffix(".scan.pkl"))  # the 35 min PBF scan is kept for re-runs
     click.echo(f"{m['tiles']} tiles, {m['bytes'] / 1e6:.0f} MB, {m['unique']} unique elements")
 
 
@@ -259,8 +260,15 @@ def scene(scene_json, layers, output):
     from .assetgen import argv
 
     m = json.loads(Path(scene_json).read_text())
+    ground = None
+    if m.get("terrain"):
+        from .terrain import Terrain
+
+        terr = Terrain.load(m["terrain"])
+        ground = lambda x, y: float(terr.height(x, y))
     usdio.write_scene(output, list(layers), m["selection"], m["center"], m["radius"] * 0.5,
                       {"command": argv(), "area": m["area"], "seed": m["seed"]}, focus=m.get("focus"), rect=m.get("rect"), cams=m.get("cameras"),
+                      ground=ground,
                       street=_street_focus(m["selection"]) or (m["center"][0], m["center"][1], 0.0))
 
 
