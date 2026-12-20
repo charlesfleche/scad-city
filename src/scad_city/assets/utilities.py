@@ -238,6 +238,129 @@ class PowerLine(AssetType):
         return shapes, [(-45, -30), (50, -30), (50, 30), (-45, 30)], []
 
 
+class ServiceDrop(AssetType):
+    """Thin drop wires from a pole's secondary spool to a bracket high on the nearest facade."""
+    name = "service_drop"
+    layer = "utilities"
+    kind = "aggregate"
+    geometry = "line"
+    variant_names = ["default"]
+    variant_count = 1
+    guide_color = "#d9a21b"
+    params = [
+        Param("width", float, 0.3, "Width of the flat guide ribbon (m)", range=(0.3, 0.3), from_osm=True),
+        Param("pole_a", str, "", "Prim name of the pole (deactivating the pole deactivates the drop)", from_osm=True),
+        Param("wall_z", float, 8.5, "Height of the wall bracket (m)", from_osm=True),
+        Param("radius", float, 0.03, "Wire radius (m)", range=(0.03, 0.03)),
+    ]
+    MAX_DIST = 25.0
+    MIN_DIST = 3.0
+
+    def overpass(self):
+        return []
+
+    def match(self, tags):
+        return False
+
+    def generate(self, shapes_by_asset, seed):
+        """Each house gets one drop from its nearest pole (<= 25 m); at most 3 drops per pole; the
+        segment may not cross another building."""
+        from shapely.geometry import LineString
+        from shapely.ops import nearest_points
+        from shapely.strtree import STRtree
+
+        from .. import registry
+        from ..guide import prim_name
+
+        types = registry.all_types()
+        poles = list(shapes_by_asset.get("utility_pole", []))
+        blds, info = [], []
+        for n, shp in shapes_by_asset.items():
+            if not n.startswith("building") or n in ("building_industrial", "building_civic"):
+                continue
+            dh = next((q.default for q in types[n].params if q.name == "height"), 9.0)
+            for s in shp:
+                if s.kind == "polygon":
+                    poly = Polygon(s.rings[0], s.rings[1:]).buffer(0)
+                    if poly.is_empty:
+                        continue
+                    blds.append(poly)
+                    info.append(float(s.params.get("height", dh)))
+        allb = [Polygon(s.rings[0], s.rings[1:]).buffer(0) for n, shp in shapes_by_asset.items()
+                if n.startswith("building") or n == "silo" for s in shp if s.kind == "polygon"]
+        if not poles or not blds:
+            return []
+        tree = STRtree(allb)
+        btree = STRtree(blds)
+        cands = []
+        for pi, p in enumerate(poles):
+            pt = Point(p.rings[0][0])
+            for bi in btree.query(pt.buffer(self.MAX_DIST)):
+                b = blds[bi]
+                q = nearest_points(b.exterior, pt)[0]
+                d = pt.distance(q)
+                if d < self.MIN_DIST or d > self.MAX_DIST or b.contains(pt):
+                    continue
+                cands.append((d, pi, bi, (q.x, q.y)))
+        cands.sort()
+        used_b, per_pole, out = set(), {}, []
+        for d, pi, bi, (qx, qy) in cands:
+            if bi in used_b or per_pole.get(pi, 0) >= 3:
+                continue
+            p = poles[pi]
+            px, py = p.rings[0][0]
+            seg = LineString([(px, py), (qx, qy)])
+            ok = True
+            for j in tree.query(seg):
+                o = allb[j]
+                if o.distance(Point(qx, qy)) < 0.05 and o.buffer(0.05).contains(Point(qx, qy)) and o.equals(blds[bi]):
+                    # target building: the wire may only touch it at its end
+                    if o.buffer(-0.05).intersects(seg):
+                        ok = False
+                elif o.intersects(seg):
+                    ok = False
+                if not ok:
+                    break
+            if not ok:
+                continue
+            used_b.add(bi)
+            per_pole[pi] = per_pole.get(pi, 0) + 1
+            wz = round(max(3.2, info[bi] - 1.0), 2)
+            out.append(Shape("polyline", [[(round(px, 2), round(py, 2)), (round(qx, 2), round(qy, 2))]],
+                             {"pole_a": prim_name(p), "wall_z": wz, "width": 0.3},
+                             f"gen/drop/{p.params.get('run', '')}/{p.params.get('idx', 0)}/{per_pole[pi]}", self.name))
+        return out
+
+    def build_aggregate(self, shapes, params, variant, rng, extent, water):
+        raw = Raw()
+        m = Model()
+        r = float(params.get("radius", 0.03))
+        for sh in shapes:
+            (ax, ay), (bx, by) = sh["rings"][0][0], sh["rings"][0][-1]
+            L = math.hypot(bx - ax, by - ay)
+            if L < 2:
+                continue
+            wz = float(sh["params"].get("wall_z", 8.5))
+            ux, uy = (bx - ax) / L, (by - ay) / L
+            ex, ey = bx - ux * 0.12, by - uy * 0.12  # the wire ends on the bracket, just off the wall
+            za, zb = POLE_H - 2.3, wz
+            n = max(3, round(L / 5))
+            sag = 0.018 * L
+            pts = []
+            for i in range(n + 1):
+                t = i / n
+                pts.append((ax + (ex - ax) * t, ay + (ey - ay) * t, za + (zb - za) * t - 4 * sag * t * (1 - t)))
+            _wire(raw, pts, r)
+            m.box(hex_color(STEEL), min(bx, ex) - 0.06, max(bx, ex) + 0.06, min(by, ey) - 0.06, max(by, ey) + 0.06,
+                  wz - 0.06, wz + 0.06)
+        return [Part(raw, hex_color(WIRE))] + m.parts()
+
+    def sample(self, rng):
+        shapes = [{"rings": [[(-10, 0), (8, 6)]], "params": {"wall_z": 8.5}},
+                  {"rings": [[(-10, 0), (6, -9)]], "params": {"wall_z": 7.0}}]
+        return shapes, [(-20, -15), (20, -15), (20, 15), (-20, 15)], []
+
+
 def _wire(raw: Raw, pts, r: float):
     """Triangular-section tube along the 3D polyline `pts` (closed, outward faces)."""
     rings = []

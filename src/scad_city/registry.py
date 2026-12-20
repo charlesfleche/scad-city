@@ -35,6 +35,7 @@ BUILTIN = [
     # new prop types (more specific tag tables first; all before the generic ground)
     ("powergrid", "HvLine"),
     ("utilities", "PowerLine"),
+    ("utilities", "ServiceDrop"),
     ("powergrid", "PowerTower"),
     ("powergrid", "Substation"),
     ("traffic", "TrafficSignal"),
