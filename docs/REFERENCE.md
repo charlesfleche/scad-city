@@ -56,7 +56,10 @@ along back alleys (`utility_pole`: single_crossarm, double_crossarm, transformer
 **wires** (`power_line`, one aggregate for the layer `utilities`): one prim per span, 4 sagging wires attached
 to the crossarm points of two consecutive poles of a run (`city:pole_a/pole_b` name the poles).
 `select --deactivate <pole>` deactivates its spans too, and `--keep-polygon` keeps a span only if both poles
-are inside. Street furniture (instanced, 3 named variants each): `post_box` (red_arched, red_cabinet,
+are inside. **Service drops** (`service_drop`, aggregate in `utilities`): each residential or commercial
+building within 3-25 m of a pole gets one thin sagging wire from the pole's secondary spool to a small bracket on
+the facade facing the pole, at the building height minus 1 m; drops that would cross another building are skipped.
+Street furniture (instanced, 3 named variants each): `post_box` (red_arched, red_cabinet,
 community_grey), `atm`, `fire_hydrant`, `waste_bin`, `bike_rack`, `bixi_station`, `bus_stop`, `stop_sign`;
 OSM nodes are used where they exist, else they are placed on sidewalk corners / along busy streets.
 
