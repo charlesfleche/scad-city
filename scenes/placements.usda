@@ -36,6 +36,7 @@ def Xform "World" (
                 )
                 {
                     custom token city:asset = "landmark_cross"
+                    custom double city:scale = 1.2
                     custom string city:variant = "lit_white"
                     double3 xformOp:translate = (960.91, 449.084, 0)
                     uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -861,7 +862,7 @@ def Xform "World" (
                 {
                     custom double city:angle = 55
                     custom token city:asset = "landmark_rainbow_masts"
-                    double3 xformOp:translate = (456.955, 575.256, 0)
+                    double3 xformOp:translate = (462.8, 571.4, 0)
                     uniform token[] xformOpOrder = ["xformOp:translate"]
 
                     def Sphere "guide"

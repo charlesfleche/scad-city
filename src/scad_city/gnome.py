@@ -76,7 +76,7 @@ def write_library(out: Path, spec: dict, command: list[str]):
     a.default = Vt.Vec3fArray.FromNumpy(cols.astype(np.float32))
     a.SetInfo("interpolation", "vertex")
     ss = Sdf.AttributeSpec(geo, "subdivisionScheme", A.Token, Sdf.VariabilityUniform)
-    ss.default = "catmullClark"  # the 4k mesh is dense enough; the authored normals give the smooth shading
+    ss.default = "none"  # the 4k mesh is dense enough; no subdivision so that Storm shades it with smooth vertex normals
     # the gnome looks toward -X in the OBJ: turn it so that its front is +Y like every other landmark
     ro = Sdf.AttributeSpec(geo, "xformOp:rotateZ", A.Double)
     ro.default = -90.0

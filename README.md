@@ -96,14 +96,18 @@ Every landmark has a close-up camera, `/World/cameras/lm_<name>`; the pictures a
 
 | | |
 |---|---|
-| ![Farine Five Roses: the red letters on their steel frame on the Ogilvie grain elevator](docs/images/landmark-five-roses.png) | ![The Mont-Royal cross on the summit, with the giant gnome behind](docs/images/landmark-cross.png) |
-| **Farine Five Roses** (`landmark_five_roses`, area `oldport`): the 1948 sign on the Ogilvie elevator, Pointe-du-Moulin. Red letters (15 ft in real life) on a steel lattice, both faces, lit at night; a variant has the green FARINE of the 1960s. The OSM mill is raised to 26 m by an `over`. | **Mont-Royal cross** (`landmark_cross`, area `royal`): 31.4 m steel lattice at its OSM position (node 1330276952), on the terrain. Variants `day`, `lit_white`, `lit_purple` (158 LEDs in real life). |
+| ![Farine Five Roses: the red neon letters on an open steel truss on the Ogilvie grain elevator](docs/images/landmark-five-roses.png) | ![The Mont-Royal cross on the summit, with the giant gnome behind](docs/images/landmark-cross.png) |
+| **Farine Five Roses** (`landmark_five_roses`, area `oldport`): the 1948 sign on the Ogilvie elevator, Pointe-du-Moulin. Red neon letters (15 ft in real life) on an open steel truss above a tall concrete mill, lit at night; a variant has the green FARINE of the 1960s. The OSM mill is raised to 26 m by an `over`. | **Mont-Royal cross** (`landmark_cross`, area `royal`): 31.4 m steel lattice at its OSM position (node 1330276952), on the terrain. Variants `day`, `lit_white`, `lit_purple` (158 LEDs in real life). |
 | ![The Cartier monument in Parc Jeanne-Mance: column, winged Fame, groups and lions](docs/images/landmark-cartier.png) | ![The Archambault Musique blade sign on the corner of Berri and Sainte-Catherine](docs/images/landmark-archambault.png) |
 | **George-Etienne Cartier monument** (`landmark_cartier`, area `parkave`): 30.8 m, G. W. Hill, 1919: stepped granite base, column, the winged Fame, Cartier, four groups, lions; verdigris bronze (variant `bronze`). | **Archambault Musique** (`landmark_archambault`, area `village`): the 12 m Art Deco blade sign of 1930, lyre on top, on the corner tower of Berri / Sainte-Catherine. |
-| ![The suspended pink balls over Sainte-Catherine Est](docs/images/landmark-rainbow-balls.png) | ![The six rainbow masts of Beaudry metro](docs/images/landmark-rainbow-masts.png) |
-| **"18 nuances de gai"** (`landmark_rainbow_balls`): the balls hung above the pedestrian Sainte-Catherine Est, Berri to Papineau (about 1 km, 170,000 balls in real life). 30 spans of 20 m placed along the real street by `place along`, one color band after the other. | **Beaudry metro masts** (`landmark_rainbow_masts`): the six rainbow-colored pillars on the station entrance. |
+| ![The rainbow of suspended balls over Sainte-Catherine Est](docs/images/landmark-rainbow-balls.png) | ![The six rainbow masts of Beaudry metro behind the balls](docs/images/landmark-rainbow-masts.png) |
+| **"18 nuances de gai"** (`landmark_rainbow_balls`): the balls hung above the pedestrian Sainte-Catherine Est, Berri to Papineau (about 1 km, 170,000 balls in real life). 30 spans of 20 m placed along the real street by `place along`; each span shows the whole rainbow, one hue per row across the street. | **Beaudry metro masts** (`landmark_rainbow_masts`): the six rainbow-colored pillars above the glassed entrance of the station (1255 Sainte-Catherine Est), placed on the sidewalk. |
 | ![The Peck building / Ubisoft Montreal, red brick with the white UBISOFT roof sign](docs/images/landmark-peck.png) | ![The giant garden gnome on Mont-Royal](docs/images/landmark-gnome.png) |
 | **Peck building / Ubisoft** (`landmark_peck`, area `mileend`, 5505 boulevard Saint-Laurent): the 1904 clothing factory, five storeys of red brick with loft windows and the white UBISOFT sign. It takes the OSM footprint: an `over` swaps `city:asset` of the OSM prim. | **Giant garden gnome** (`garden_gnome`): the CC0 `third-party/garden_gnome_4k.obj` referenced *directly* from USD, 18 m tall, near the Kondiaronk belvedere. |
+
+| ![The Five Roses sign lit at dusk](docs/images/landmark-five-roses-night.png) | ![The lit Mont-Royal cross at dusk](docs/images/landmark-cross-night.png) |
+|---|---|
+| At dusk the sign glows (the sun animation, `scad-city sun`, switches the `lit_windows` meshes on). | The cross, variant `lit_white`, at dusk. |
 
 The placement layer, trimmed:
 
