@@ -379,5 +379,57 @@ def stats(stage):
     click.echo(f"{'TOTAL':20} {sum(counts.values()):9,d}")
 
 
+@main.command()
+@click.option("--area", required=True, help="Area name (scenes/<area>/osm.usda gives the latitude/longitude)")
+@click.option("--date", "date_s", default=None, help="YYYY-MM-DD (default: the summer solstice of this year)")
+@click.option("--duration", default=30.0, show_default=True, help="Animation length in seconds (sunrise -> sunset)")
+@click.option("--fps", default=60.0, show_default=True)
+@click.option("--lat", default=None, type=float, help="Override the latitude (default: the area origin)")
+@click.option("--lon", default=None, type=float, help="Override the longitude")
+@click.option("--scene", default=None, type=click.Path(), help="Scene stage to read the light paths from (default: build/<area>/scene/scene.usda)")
+@click.option("-o", "--output", default=None, help="Default: build/<area>/scene/sun.usda (scene_animated.usda is written next to it)")
+def sun(area, date_s, duration, fps, lat, lon, scene, output):
+    """Add an animated sun: real sunrise -> sunset path, light colors and intensities as USD time samples.
+
+    Writes sun.usda (the animation layer) and scene_animated.usda (sun.usda sublayered over scene.usda,
+    with timeCodesPerSecond = framesPerSecond = FPS and frames 0..duration*fps-1). Open scene_animated.usda.
+    """
+    import datetime as dt
+
+    from . import sun as sunmod
+    from .fetchbuild import previous_meta
+
+    meta = previous_meta(Path("scenes") / area)
+    if lat is None or lon is None:
+        if not meta.get("origin"):
+            raise click.UsageError(f"no scenes/{area}/osm.usda: run `import` first or give --lat and --lon")
+        lat = meta["origin"][0] if lat is None else lat
+        lon = meta["origin"][1] if lon is None else lon
+    date = dt.date.fromisoformat(date_s) if date_s else dt.date(dt.date.today().year, 6, 21)
+    out = Path(output or f"build/{area}/scene/sun.usda")
+    scene_file = Path(scene) if scene else out.parent / "scene.usda"
+    info = sunmod.build_sun_layer(out, lat, lon, date, duration, fps, scene_file)
+    animated = out.parent / "scene_animated.usda"
+    sunmod.write_animated_scene(animated, out, scene_file, info["frames"], fps)
+    click.echo(f"{out}: {date} lat {lat:.4f} lon {lon:.4f}, sunrise {info['sunrise_local']} (az {info['sunrise_azimuth']}) "
+               f"-> sunset {info['sunset_local']} (az {info['sunset_azimuth']}), noon elevation {info['noon_elevation']} deg, "
+               f"{info['frames']} frames at {fps:g} fps")
+    click.echo(f"{animated}: sublayers sun.usda over scene.usda")
+
+
+@main.command("sun-strip")
+@click.argument("stage", type=click.Path(exists=True))
+@click.option("-o", "--output", required=True)
+@click.option("--camera", default="/World/cameras/iso", show_default=True)
+@click.option("--frames", "count", default=8, show_default=True, help="Frames spread over the day")
+@click.option("-w", "--width", default=640, show_default=True, help="Width of each frame")
+def sun_strip(stage, output, camera, count, width):
+    """Render a few frames of an animated scene (scene_animated.usda) into one labeled contact strip."""
+    from . import sun as sunmod
+
+    if sunmod.sun_strip(stage, output, camera, count, width):
+        click.echo(output)
+
+
 if __name__ == "__main__":
     main()

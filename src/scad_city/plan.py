@@ -311,6 +311,13 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     sel_png = build / "renders" / "selection.png"
     edges.append(f"build {sel_png}: render_guides {selview}\n  camera = /World/cameras/top\n  width = 1600\n")
     all_targets.append(str(sel_png))
+    # animated sun: sun.usda (light animation) + scene_animated.usda (sun over scene), and 8 frames of the day
+    sun_usd, animated = build / "scene" / "sun.usda", build / "scene" / "scene_animated.usda"
+    edges.append(f"build {sun_usd} {animated}: sun {scene} | {src} {core} {_rel(str(Path(__file__).with_name('sun.py')))}\n"
+                 f"  area = {area}\n  sun_file = {sun_usd}\n")
+    sun_png = build / "renders" / "sun_strip.png"
+    edges.append(f"build {sun_png}: sun_strip {animated} | {asset_deps}\n  camera = /World/cameras/iso\n")
+    all_targets += [str(sun_usd), str(animated), str(sun_png)]
     stats = build / "stats.txt"
     edges.append(f"build {stats}: stats {scene} | {asset_deps}\n")
     all_targets.append(str(stats))
@@ -357,6 +364,13 @@ rule selview
 rule render_guides
   command = {CMD} render $in -o $out --camera $camera -w $width --guides
   description = RENDER (guides) $out
+  pool = gpu
+rule sun
+  command = {CMD} sun --area $area --scene $in -o $sun_file
+  description = SUN $sun_file
+rule sun_strip
+  command = {CMD} sun-strip $in -o $out --camera $camera
+  description = SUN STRIP $out
   pool = gpu
 rule stats
   command = {CMD} stats $in > $out

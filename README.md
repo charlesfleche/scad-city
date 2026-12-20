@@ -95,6 +95,65 @@ are inside. Street furniture (instanced, 3 named variants each): `post_box` (red
 community_grey), `atm`, `fire_hydrant`, `waste_bin`, `bike_rack`, `bixi_station`, `bus_stop`, `stop_sign`;
 OSM nodes are used where they exist, else they are placed on sidewalk corners / along busy streets.
 
+### More OSM objects (props)
+
+Types found with `scad-city analyze`; every one has named variants (`scad-city assets describe TYPE`):
+
+| layer | types (variants) |
+|---|---|
+| roads | `traffic_signal` (pole_vertical, pole_double_head, mast_arm, pedestrian_pole; moved to the right-hand corner and facing the oncoming traffic from `traffic_signals:direction`), `speed_bump` (round_bump_yellow, long_hump, raised_table; scaled to the street width), `choker` (shrub_planter, flower_planter, bollard_pavers) |
+| barriers / steps | `barrier` (aggregate of `barrier=fence/hedge/wall/retaining_wall/jersey_barrier/guard_rail`; params `kind`, `style` = chain_link / wood / iron / brick / stone / concrete from `fence_type` / `wall`), `barrier_post` (bollard_steel, bollard_yellow, swing_gate, lift_gate, concrete_block, chain_posts, height_barrier), `steps` (aggregate of `highway=steps`, rises along the way direction unless `incline=down`) |
+| shops | `shop_sign` (coffee_cup, croissant, scissors, burger, fork_and_knife, beer_mug, shopping_basket, bicycle, medical_cross, wrench, awning_red/teal/yellow, chalkboard_sign: placed on the nearest building wall that is not a party wall, colored by `shop=*`/`amenity=*`), `terrace_set` (generated in front of cafés, restaurants, bars: bistro_set_red_umbrella, bistro_set_teal_umbrella, bistro_set_open, long_table_benches), `loading_dock` (grey/yellow roll-up door, open dark bay) |
+| leisure | `picnic_table`, `lounger`, `bleachers` (rows follow the OSM footprint), `playground_equipment` (slide_tower, swing_set, climbing_frame, spring_rider, see_saw, sandbox, splash_pad, play_structure; also generated inside `leisure=playground` areas that have none), `dog_park` (fenced, agility_course / open_run / shaded_corner), `swimming_pool` (turquoise_tiles, deep_blue, splash_green) |
+| rail | `level_crossing` (barrier_gates, crossbuck_flashers, pedestrian_gate: oriented along the crossing street), `buffer_stop`, `rail_signal` (dwarf_signal, mast_two_aspects, mast_three_aspects) |
+| power grid | `power_tower` (lattice_double_circuit like the rue d'Argenson pylon, steel_monopole, h_frame_portal), `hv_line` (aggregate of `power=line`: sagging conductors between two consecutive pylons, layer `hv_lines`), `substation` (fenced yard with transformers) |
+| amenities | `drinking_fountain`, `fountain`, `charging_station`, `recycling_station`, `telephone`, `bike_repair_station`, `flagpole` (canadian_flag, quebec_flag, banner_pennant), `radio_mast`, `storage_tank`, `artwork`, `info_panel` |
+
+Not modelled: `highway=crossing` nodes (the road aggregate draws zebras from `footway=crossing` lines),
+`man_made=surveillance`, `railway=switch`, entrances, kerbs, routes, restrictions, boundaries.
+
+### Life: cars, trucks, people, squirrels, cats (not in OpenStreetMap)
+
+`import` also invents these, deterministically (seeded), as ordinary prims of `osm.usda` (`gen_car_*`, ...), so you can
+deactivate any of them in the selection layer. All are instanced point types with **named variants** (colors / poses):
+
+| type (layer) | variants | placement |
+|---|---|---|
+| `car` (vehicles) | compact_red, compact_silver, sedan_white/black/grey/blue, hatchback_white/green, suv_black/silver/white/burgundy, pickup_white/dark_blue, minivan_grey/white, taxi, police | both curbs of streets (gaps at junctions, hydrants, crossings, driveways; `OCCUPANCY_SCALE` in `assets/vehicles.py`), parking lots, a few driving in lanes |
+| `truck` (vehicles) | delivery_van_white, post_van_red_white, box_truck_white/blue, semi_trailer_white, semi_container_green, garbage_truck_green, snow_plough_orange, cement_mixer | backed against industrial loading walls, curbside on busy streets, a few driving |
+| `person` (people) | walker_red_coat/teal_coat/mustard/grey_parka, jogger_orange, kid_yellow/blue, elder_with_cane, cyclist, dog_walker, sitting_blue/orange | sidewalks, park lawns, benches (sitting), bus stops, in front of houses |
+| `squirrel` (critters, x1.5) | grey/black x sitting, running, on_trunk | park lawns, tree trunks |
+| `cat` (critters) | tabby_sitting, black_sitting, ginger_loaf, tuxedo_walking, white_sitting, grey_sleeping | in front of houses (stoops), park lawns |
+
+psc test block: ~580 cars, 14 trucks, ~230 people, ~40 squirrels, ~25 cats. Preview a type with `scad-city sheet car -n 24 --png x.png`.
+Not modeled yet: people on balconies / cafe terraces, cats on roofs and fences (points have no height).
+
+### Animated sun (sunrise to sunset)
+
+```sh
+uv run scad-city sun --area psc [--date 2026-06-21] [--duration 30] [--fps 60] [-o build/psc/scene/sun.usda]
+```
+
+Computes the real solar path at the area's latitude/longitude (NOAA formulas; default date: summer solstice; Montreal:
+sunrise 05:05 az 54, noon elevation 68 deg, sunset 20:46 az 306) and maps sunrise -> sunset onto frames
+`0 .. duration*fps-1` (1799 by default), `timeCodesPerSecond = framesPerSecond = 60`. It writes two layers next to `scene.usda`:
+
+- `sun.usda`: `over` prims of the scene's `DistantLight` (rotation, color from ~1900 K deep orange at the horizon to warm white
+  ~5500 K at noon, intensity) and `DomeLight` (pink/purple at dawn and dusk, blue-white at noon), one time sample per frame;
+- `scene_animated.usda`: the root layer to open: sublayers `sun.usda` (strongest) over `scene.usda`, plus the time metadata
+  (a stage only reads the time metadata of its root layer, and `scene.usda` is left untouched).
+
+`uvx ninja` builds both, and `renders/sun_strip.png` (8 frames across the day, labeled with local time and sun angles; `scad-city sun-strip
+build/psc/scene/scene_animated.usda -o strip.png`). The 1800 frames are NOT rendered by default:
+
+```sh
+mkdir -p build/psc/renders/sun && /path/to/OpenUSD/bin/usdrecord --disableCameraLight --camera /World/cameras/iso -w 1280 \
+  --frames 0:1799 build/psc/scene/scene_animated.usda build/psc/renders/sun/frame.####.png
+ffmpeg -framerate 60 -i build/psc/renders/sun/frame.%04d.png -c:v libx264 -pix_fmt yuv420p build/psc/renders/sun.mp4
+```
+
+(`SCAD_CITY_USD_ROOT` / `usd_root` sets the USD build; `scad-city render` is for single frames: `--frames` needs usdrecord directly.)
+
 ### Another area
 
 Every area has its own build dir, `build/<area>/` (`<area>` = the folder name in `scenes/`):
@@ -145,6 +204,8 @@ Rue Saint-Patrick / Côte-Saint-Paul.
 | `analyze --area NAME [--json FILE] [--top N]` | which asset type handles each cached OSM element; unhandled ones grouped by main tag (to find objects to model next) |
 | `fetch ...` | deprecated: `download` + `import` |
 | `select --area NAME [--keep-polygon "lat,lon ..."] [--deactivate P...] [--activate P...] [--set P param=value]` | edit the selection layer `scenes/<area>/scene.usda` without touching other opinions |
+| `sun --area NAME [--date D] [--duration 30] [--fps 60]` | animated sun layer `sun.usda` + root `scene_animated.usda` (sunrise -> sunset, colors, intensity) |
+| `sun-strip STAGE -o PNG [--frames 8]` | render frames spread over the animation into one labeled contact strip |
 | `plan scenes/<area>/scene.usda [-o build/<area>/scene.ninja] [--depfile F]` | compose the layer, randomize params, write `build/<area>/params/**.json` and the inner ninja file |
 | `asset SPEC.json... (-o X.usda \| --outdir DIR)` | build assets (all variants) from param specs; run by ninja |
 | `library SPEC.json -o X.usda` | same as `asset`, for shared instanced libraries (trees, lamps, ...) |
