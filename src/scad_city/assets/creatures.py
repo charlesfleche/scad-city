@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 
+import shapely
 from shapely.geometry import LineString, Point
 
 from ..mesh import Model
@@ -422,7 +423,8 @@ class Squirrel(_Critter):
             if poly.area < 300:
                 continue
             rng = make_rng(seed, "squirrel", g.id)
-            near = [t for t in trees if poly.contains(Point(t))]
+            inside = shapely.contains_xy(poly, [t[0] for t in trees], [t[1] for t in trees]) if trees else []
+            near = [t for t, m in zip(trees, inside) if m]
             n = min(14, int(poly.area / 700 + rng.random() * 1.5))
             for i in range(n):
                 if near and rng.random() < 0.55:

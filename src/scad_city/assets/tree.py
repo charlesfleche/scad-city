@@ -117,6 +117,9 @@ class Tree(AssetType):
         MIN_DIST, CLUMP_STEP = 9.0, 34.0
         out = []
         placed = [s.rings[0][0] for s in shapes_by_asset.get(self.name, [])]
+        cells: dict = {}  # hash grid of `placed` (cell = MIN_DIST): only the 3x3 neighbours can be too close
+        for ex, ey in placed:
+            cells.setdefault((int(ex // MIN_DIST), int(ey // MIN_DIST)), []).append((ex, ey))
         lines = []
         for r in shapes_by_asset.get("road", []):
             try:
@@ -145,9 +148,12 @@ class Tree(AssetType):
                         continue
                     for _ in range(rng.randint(1, 4)):
                         p = Point(cx + rng.uniform(-8, 8), cy + rng.uniform(-8, 8))
+                        ci, cj = int(p.x // MIN_DIST), int(p.y // MIN_DIST)
                         if poly.contains(p) and all((p.x - ex) ** 2 + (p.y - ey) ** 2 >= MIN_DIST ** 2
-                                                    for ex, ey in placed):
+                                                    for i in (ci - 1, ci, ci + 1) for j in (cj - 1, cj, cj + 1)
+                                                    for ex, ey in cells.get((i, j), ())):
                             placed.append((p.x, p.y))
+                            cells.setdefault((ci, cj), []).append((p.x, p.y))
                             out.append(Shape("point", [[(p.x, p.y)]], {}, f"scatter/tree/{g.id}/{n}", self.name))
                             n += 1
                 y += CLUMP_STEP

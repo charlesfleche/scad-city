@@ -67,6 +67,7 @@ class LifeContext:
         self.parkings = [(g, rings_to_polygon(g.rings)) for g in by_asset.get("ground", [])
                          if g.params.get("landuse") == "parking"]
         self.grid: dict[tuple[int, int], list[Polygon]] = {}
+        self._near_grids: dict = {}
 
     # ---- collision grid -----------------------------------------------------------------------
     def _cells(self, poly):
@@ -84,8 +85,25 @@ class LifeContext:
         return bool(self._bprep and self._bprep.contains(Point(x, y)))
 
     def near(self, pos, pts, dist: float) -> bool:
+        """Is any of `pts` (append-only list of (x, y)) closer than `dist` to `pos`? Uses a 16 m hash
+        grid kept per list (extended when the list grows), so it does not scan every point."""
+        ent = self._near_grids.get(id(pts))
+        if ent is None or ent[0] is not pts or ent[1] > len(pts):
+            ent = self._near_grids[id(pts)] = [pts, 0, {}]
+        grid = ent[2]
+        for i in range(ent[1], len(pts)):
+            x, y = pts[i]
+            grid.setdefault((int(x // 16), int(y // 16)), []).append((x, y))
+        ent[1] = len(pts)
+        r = int(dist // 16) + 1
+        cx, cy = int(pos[0] // 16), int(pos[1] // 16)
         d2 = dist * dist
-        return any((pos[0] - x) ** 2 + (pos[1] - y) ** 2 < d2 for x, y in pts)
+        for i in range(cx - r, cx + r + 1):
+            for j in range(cy - r, cy + r + 1):
+                for x, y in grid.get((i, j), ()):
+                    if (pos[0] - x) ** 2 + (pos[1] - y) ** 2 < d2:
+                        return True
+        return False
 
 
 def context(by_asset: dict, seed) -> LifeContext:

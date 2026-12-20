@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import shapely
+import shapely.prepared
 from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 from shapely.geometry import LineString, Point, Polygon
 
@@ -39,8 +41,8 @@ def parse_polygon(text: str, proj: Projection) -> list[tuple[float, float]]:
     return ring
 
 
-def _stage(path: Path) -> Usd.Stage:
-    """Open the selection layer for editing (created, sublayering ./osm.usda, if missing)."""
+def _ensure(path: Path):
+    """Create the selection layer (sublayering ./osm.usda) if it is missing."""
     if not path.exists():
         from .fetchbuild import existing_osm_layer
 
@@ -55,6 +57,11 @@ def _stage(path: Path) -> Usd.Stage:
         layer.defaultPrim = "World"
         layer.comment = "Selection layer: opinions about osm.usda (active=false, city:<param> overrides, hand-added prims)."
         stage.GetRootLayer().Save()
+
+
+def _stage(path: Path) -> Usd.Stage:
+    """Open the selection layer for editing (created, sublayering ./osm.usda, if missing)."""
+    _ensure(path)
     stage = Usd.Stage.Open(str(path))
     stage.SetEditTarget(stage.GetRootLayer())
     return stage
@@ -85,9 +92,10 @@ def _owner(spec: Sdf.PrimSpec | None) -> str | None:
     return (spec.customData or {}).get("selectedBy") if spec else None
 
 
-def _set_active(stage: Usd.Stage, path: Sdf.Path, active: bool | None, owner: str | None):
-    """Author (active=False/True) or clear (None) the opinion on `path` in the root layer."""
-    layer = stage.GetRootLayer()
+def _set_active(stage, path: Sdf.Path, active: bool | None, owner: str | None):
+    """Author (active=False/True) or clear (None) the opinion on `path` in the root layer.
+    `stage` may be a Usd.Stage or the Sdf.Layer itself."""
+    layer = stage if isinstance(stage, Sdf.Layer) else stage.GetRootLayer()
     if active is None:
         spec = layer.GetPrimAtPath(path)
         if spec:
@@ -95,9 +103,8 @@ def _set_active(stage: Usd.Stage, path: Sdf.Path, active: bool | None, owner: st
             spec.ClearInfo("customData")
             _prune(layer, path)
         return
-    prim = stage.OverridePrim(path)
-    prim.SetActive(active)
-    spec = layer.GetPrimAtPath(path)
+    spec = Sdf.CreatePrimInLayer(layer, path)  # missing prims (and ancestors) become overs; no stage recomposition
+    spec.active = active
     spec.customData = {"selectedBy": owner}
 
 
@@ -107,34 +114,51 @@ def _iter_specs(spec: Sdf.PrimSpec):
         yield from _iter_specs(child)
 
 
-def clear_polygon_deactivations(stage: Usd.Stage) -> int:
+def clear_polygon_deactivations(stage) -> int:
     """Remove every opinion previously authored by `--keep-polygon` (not manual ones)."""
-    layer = stage.GetRootLayer()
+    layer = stage if isinstance(stage, Sdf.Layer) else stage.GetRootLayer()
     paths = [s.path for r in layer.rootPrims for s in [r, *_iter_specs(r)] if _owner(s) == POLYGON]
-    for p in paths:
-        _set_active(stage, p, None, None)
+    with Sdf.ChangeBlock():
+        for p in paths:
+            _set_active(layer, p, None, None)
     return len(paths)
 
 
-def _inside(shape, region: Polygon) -> bool:
+def _inside(shape, region: Polygon, prepared=None, grown=None) -> bool:
     """Keep rule of `--keep-polygon`, per asset kind: footprints must be fully inside (0.3 m
     tolerance), points are tested by position, aggregates (lines, landuse/water) by intersection."""
     t = registry.all_types()[shape.asset]
+    prepared = prepared or shapely.prepared.prep(region)  # prepared geometries: fast repeated tests
+    grown = grown or shapely.prepared.prep(region.buffer(FOOTPRINT_TOLERANCE))
     if shape.kind == "point":
-        return region.contains(Point(*shape.rings[0][0]))
+        return prepared.contains(Point(*shape.rings[0][0]))
     if shape.kind == "polygon":
         poly = Polygon(shape.rings[0], shape.rings[1:])
         poly = poly if poly.is_valid else poly.buffer(0)
-        return region.buffer(FOOTPRINT_TOLERANCE).contains(poly) if t.kind == "footprint" else region.intersects(poly)
+        return grown.contains(poly) if t.kind == "footprint" else prepared.intersects(poly)
     line = LineString(shape.rings[0])
     if shape.asset == "power_line":  # a span is kept only when both of its poles are
-        return region.contains(line)
-    return region.intersects(line)
+        return prepared.contains(line)
+    return prepared.intersects(line)
 
 
-def keep_polygon(stage: Usd.Stage, text: str) -> list[str]:
-    path = stage.GetRootLayer().realPath
-    meta = guide.osm_meta(stage)
+def _osm_layer(layer: Sdf.Layer) -> tuple[Sdf.Layer, dict]:
+    """The OSM sublayer of the selection layer and its metadata, without composing a stage."""
+    base = Path(layer.realPath).parent
+    for sub in layer.subLayerPaths:
+        sl = Sdf.Layer.FindOrOpen(str(base / sub))
+        meta = usdio._from_usd(sl.customLayerData.get(usdio.META_KEY, {})) if sl else {}
+        if "origin" in meta and "bbox" in meta:
+            return sl, meta
+    raise ValueError("no OSM layer (customLayerData scad_city.origin) in the sublayers: run `scad-city import`")
+
+
+def keep_polygon(layer: Sdf.Layer, text: str) -> list[str]:
+    """Edits `layer` directly (no Usd.Stage is alive meanwhile: every authored change would
+    recompose it); `guide.read_scene` composes its own temporary stage to list the shapes."""
+    stage = layer
+    path = layer.realPath
+    meta = _osm_layer(layer)[1]
     proj = Projection(*meta["origin"])
     ring = parse_polygon(text, proj)
     region = Polygon(ring)
@@ -142,28 +166,29 @@ def keep_polygon(stage: Usd.Stage, text: str) -> list[str]:
         raise ValueError("the polygon is self-intersecting")
     cleared = clear_polygon_deactivations(stage)
     # re-read after clearing so every prim not manually deactivated is considered
-    shapes = guide.read_scene(path).shapes
-    layer = stage.GetRootLayer()
+    shapes = guide.read_scene(path, geometry_only=True).shapes
     out_n = 0
-    for s in shapes:
-        if _inside(s, region):
-            continue
-        spec = _spec(layer, s.prim)
-        if spec is not None and "active" in spec.ListInfoKeys():
-            continue  # manual decision: keep it
-        if spec is not None and spec.specifier == Sdf.SpecifierDef:
-            continue  # hand-added prim (defined in this layer): the polygon never removes it
-        _set_active(stage, Sdf.Path(s.prim), False, POLYGON)
-        out_n += 1
-    write_boundary(stage, ring)
+    prepared = shapely.prepared.prep(region)
+    grown = shapely.prepared.prep(region.buffer(FOOTPRINT_TOLERANCE))
+    with Sdf.ChangeBlock():
+        for s in shapes:
+            if _inside(s, region, prepared, grown):
+                continue
+            spec = _spec(layer, s.prim)
+            if spec is not None and "active" in spec.ListInfoKeys():
+                continue  # manual decision: keep it
+            if spec is not None and spec.specifier == Sdf.SpecifierDef:
+                continue  # hand-added prim (defined in this layer): the polygon never removes it
+            _set_active(layer, Sdf.Path(s.prim), False, POLYGON)
+            out_n += 1
+    write_boundary(layer, ring)
     usdio.set_layer_meta(layer, {"keep_polygon": text})
     layer.Save()
     return [f"{path}: kept {len(shapes) - out_n}, deactivated {out_n} (replaced {cleared} earlier polygon deactivations)"]
 
 
-def write_boundary(stage: Usd.Stage, ring):
+def write_boundary(layer: Sdf.Layer, ring):
     """/World/boundary: the polygon the diorama slab follows and aggregates are clipped to."""
-    layer = stage.GetRootLayer()
     old = layer.GetPrimAtPath(BOUNDARY)
     if old:
         del old.nameParent.nameChildren[old.name]
@@ -253,11 +278,16 @@ def _parses(typ, text: str) -> bool:
 
 def run(path: Path, polygon: str | None, deactivate, activate, sets) -> list[str]:
     """Apply `select` options to the layer at `path`; returns report lines."""
-    stage = _stage(path)
+    _ensure(path)
     lines = []
-    layer = stage.GetRootLayer()
     if polygon:
-        lines += keep_polygon(stage, polygon)
+        layer = Sdf.Layer.FindOrOpen(str(path))
+        lines += keep_polygon(layer, polygon)
+        layer.Save()
+        if not (deactivate or activate or sets):
+            return lines
+    stage = _stage(path)
+    layer = stage.GetRootLayer()
     for ref in deactivate:
         p = resolve(stage, ref)
         _set_active(stage, p, False, MANUAL)
@@ -292,29 +322,19 @@ def write_view(out: Path, selection: Path, margin: float = 1.25):
     ones re-activated but faded/greyed, a top camera framed on /World/boundary with a margin."""
     from . import usdio as u
 
-    sel = Usd.Stage.Open(str(selection))
-    meta = guide.osm_meta(sel)
-    off = [p for p in Usd.PrimRange.Stage(sel, Usd.PrimIsDefined) if not p.IsActive() and p.GetAttribute("city:asset")]
-    base = Usd.Stage.Open([l.realPath for l in sel.GetLayerStack() if "origin" in (l.customLayerData.get(u.META_KEY) or {})][0])
-    colors = {}
-    for p in off:
-        g = base.GetPrimAtPath(p.GetPath().AppendChild("guide"))
-        attr = g.GetAttribute("primvars:displayColor") if g else None
-        if attr and attr.Get():
-            colors[p.GetPath()] = _faded(tuple(attr.Get()[0]))
+    # No composed Usd.Stage of the 160k-prim scene: the deactivations live in the selection layer
+    # (Sdf specs) and the colors in the OSM layer.
+    sel = Sdf.Layer.FindOrOpen(str(selection))
+    base, meta = _osm_layer(sel)
+    off = [s.path for r in sel.rootPrims for s in [r, *_iter_specs(r)]
+           if "active" in s.ListInfoKeys() and s.active is False
+           and base.GetAttributeAtPath(s.path.AppendProperty("city:asset"))]
     stage = u.new_stage(out)
-    stage.GetRootLayer().subLayerPaths.append(u.rel(out, selection))
     stage.SetEditTarget(stage.GetRootLayer())
-    for p in off:
-        stage.OverridePrim(p.GetPath()).SetActive(True)
-    for path, c in colors.items():
-        g = stage.GetPrimAtPath(path.AppendChild("guide"))
-        if g:
-            UsdGeom.PrimvarsAPI(g).GetPrimvar("displayColor").Set(Vt.Vec3fArray([Gf.Vec3f(*c)]))
     ring = None
-    b = sel.GetPrimAtPath(BOUNDARY)
-    if b and b.GetAttribute("city:outline").Get():
-        ring = [(float(q[0]), float(q[1])) for q in b.GetAttribute("city:outline").Get()]
+    outline = sel.GetAttributeAtPath(Sdf.Path(BOUNDARY).AppendProperty("city:outline"))
+    if outline and outline.default:
+        ring = [(float(q[0]), float(q[1])) for q in outline.default]
     if ring is None:
         from .geo import Projection
 
@@ -338,3 +358,16 @@ def write_view(out: Path, selection: Path, margin: float = 1.25):
     u.add_backdrop(stage, (c.x, c.y), max(a, bb), -8.02)
     u.set_layer_meta(stage, {"kind": "selection-view", "selection": str(selection)})
     stage.GetRootLayer().Save()
+    del stage, world  # the overs below go straight into the layer: with a live stage each change recomposes it
+    layer = Sdf.Layer.FindOrOpen(str(out))
+    layer.subLayerPaths.append(u.rel(out, selection))  # last: composing the selection is the expensive part
+    A = Sdf.ValueTypeNames
+    with Sdf.ChangeBlock():
+        for path in off:
+            Sdf.CreatePrimInLayer(layer, path).active = True
+            attr = base.GetAttributeAtPath(path.AppendChild("guide").AppendProperty("primvars:displayColor"))
+            if attr and attr.default:
+                g = Sdf.CreatePrimInLayer(layer, path.AppendChild("guide"))
+                a = Sdf.AttributeSpec(g, "primvars:displayColor", A.Color3fArray)
+                a.default = Vt.Vec3fArray([Gf.Vec3f(*_faded(tuple(attr.default[0])))])
+    layer.Save()

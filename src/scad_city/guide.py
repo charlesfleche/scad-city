@@ -173,19 +173,20 @@ def write_osm_layer(path: str | Path, shapes: dict[str, list[Shape]], meta: dict
     counts: dict[str, int] = {}
     for lname in registry.layers():
         usdio.sdf_prim(layer, f"/World/{lname}", "Xform")
-    for asset, items in shapes.items():
-        t = types[asset]
-        counts[asset] = len(items)
-        used: set[str] = set()
-        for s in items:
-            name = prim_name(s)
-            while name in used:
-                name += "_"
-            used.add(name)
-            z = GUIDE_Z.get(t.layer, DEFAULT_GUIDE_Z)
-            if asset == "ground":
-                z += 0.02 * PRIORITY.get(s.params.get("landuse"), 2)
-            write_shape(layer, s, f"/World/{t.layer}", name, z, t.shape_color(s), t.guide_radius)
+    with Sdf.ChangeBlock():  # batch the notices: one per spec made authoring 160k prims several times slower
+        for asset, items in shapes.items():
+            t = types[asset]
+            counts[asset] = len(items)
+            used: set[str] = set()
+            for s in items:
+                name = prim_name(s)
+                while name in used:
+                    name += "_"
+                used.add(name)
+                z = GUIDE_Z.get(t.layer, DEFAULT_GUIDE_Z)
+                if asset == "ground":
+                    z += 0.02 * PRIORITY.get(s.params.get("landuse"), 2)
+                write_shape(layer, s, f"/World/{t.layer}", name, z, t.shape_color(s), t.guide_radius)
     usdio.set_layer_meta(layer, meta)
     layer.Save()
     return counts
@@ -216,7 +217,7 @@ def _ring(attr) -> list[tuple[float, float]]:
     return [(float(p[0]), float(p[1])) for p in (attr.Get() or [])]
 
 
-def read_scene(path: str | Path) -> SceneData:
+def read_scene(path: str | Path, geometry_only: bool = False) -> SceneData:
     """Compose `path` (a selection layer, or osm.usda itself) and read every active prim that has
     a `city:asset` into a Shape; inactive prims (and their children) are skipped by USD itself.
     Polygon and line prims are read in world coordinates (their Xform must stay identity: edit the
@@ -268,13 +269,14 @@ def read_scene(path: str | Path) -> SceneData:
         else:
             p = cache.GetLocalToWorldTransform(prim).ExtractTranslation()
             rings, kind = [[(float(p[0]), float(p[1]))]], "point"
-        params = {}
-        for prop in prim.GetAuthoredPropertiesInNamespace("city"):
-            n = prop.GetName().split(":", 1)[1]
-            if n not in RESERVED or n == "variant":
-                params[n] = prop.Get()
-        oid = prim.GetAttribute("city:osmId")
-        ident = oid.Get() if oid and oid.Get() else f"hand/{prim.GetName()}"
-        tags = (prim.GetCustomDataByKey("scad_city:tags") or {})
+        params, tags, ident = {}, {}, ""
+        if not geometry_only:
+            for prop in prim.GetAuthoredPropertiesInNamespace("city"):
+                n = prop.GetName().split(":", 1)[1]
+                if n not in RESERVED or n == "variant":
+                    params[n] = prop.Get()
+            oid = prim.GetAttribute("city:osmId")
+            ident = oid.Get() if oid and oid.Get() else f"hand/{prim.GetName()}"
+            tags = (prim.GetCustomDataByKey("scad_city:tags") or {})
         data.shapes.append(Shape(kind, rings, params, ident, asset, dict(tags), str(prim.GetPath())))
     return data

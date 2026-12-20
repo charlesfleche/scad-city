@@ -12,6 +12,7 @@ from .osm import OsmData
 
 
 MAX_USDA_BYTES = 20_000_000  # bigger OSM layers are stored as binary osm.usdc
+MIN_CRATE_BYTES = MAX_USDA_BYTES // 5  # a usdc above this is certainly > 20 MB as usda (usda is ~7x bigger): skip the export
 
 
 def existing_osm_layer(folder: Path) -> Path | None:
@@ -67,13 +68,21 @@ def build_osm_layer(osm_data: dict, folder: str | Path, area: str, seed: int | N
     meta = {"area": area, "origin": [lat0, lon0], "bbox": list(osm.bbox), "seed": seed,
             "command": command or [], "units": "meters, Z-up, x=east y=north around origin"}
     stale = existing_osm_layer(folder)
-    counts = guide.write_osm_layer(out, shapes, meta)
-    if fmt == "usdc" or (fmt == "auto" and out.stat().st_size > MAX_USDA_BYTES):
-        layer = Sdf.Layer.FindOrOpen(str(out))
-        layer.Export(str(out.with_suffix(".usdc")))
+    # Author straight into binary osm.usdc (fast to save), then export usda only when it is wanted:
+    # text-saving a 100+ MB layer just to measure it and convert it was a large share of the import.
+    crate = out.with_suffix(".usdc")
+    counts = guide.write_osm_layer(crate, shapes, meta)
+    out = crate
+    if fmt == "usda" or (fmt == "auto" and crate.stat().st_size <= MIN_CRATE_BYTES):
+        text = crate.with_suffix(".usda")
+        layer = Sdf.Layer.FindOrOpen(str(crate))
+        layer.Export(str(text))
         del layer
-        out.unlink()
-        out = out.with_suffix(".usdc")
+        if fmt == "usda" or text.stat().st_size <= MAX_USDA_BYTES:
+            crate.unlink()
+            out = text
+        else:
+            text.unlink()
     for other in (folder / "osm.usda", folder / "osm.usdc"):
         if other != out and other.exists():
             other.unlink()

@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 import traceback
 
+import shapely
 from shapely.geometry import LineString, MultiPoint, Point, Polygon
 from shapely.geometry import box as sbox
 from shapely.ops import unary_union
@@ -77,6 +78,7 @@ def _mrr(P):
 class _Planner:
     def __init__(self, by, seed, out):
         self.by, self.seed, self.out = by, seed, out
+        self._bufs: dict = {}
         bl = []
         for a, items in by.items():
             if a.startswith("building") or a == "silo":
@@ -116,8 +118,15 @@ class _Planner:
             if rw.kind == "polyline" and len(rw.rings[0]) >= 2:
                 others.append(LineString(rw.rings[0]).buffer(3.5))
         self.others = unary_union(others) if others else Polygon()
-        self.blocked = unary_union([self.bld.buffer(0.5), self.roads, self.others])
+        self.blocked = unary_union([self.buf("bld", 0.5), self.roads, self.others])
         self.trees = [s.rings[0][0] for s in by.get("tree", []) if s.kind == "point"]
+
+    def buf(self, name: str, d: float):
+        """`self.<name>.buffer(d)` memoized: buffering the huge unions is the slowest thing in an import."""
+        key = (name, d)
+        if key not in self._bufs:
+            self._bufs[key] = getattr(self, name).buffer(d)
+        return self._bufs[key]
 
     # --- emit helpers
     def poly(self, asset, geom, sid, **params):
@@ -197,14 +206,14 @@ class _Planner:
         ring = P.buffer(-0.12).exterior if not P.buffer(-0.12).is_empty and P.buffer(-0.12).geom_type == "Polygon" else None
         if ring is None:
             return
-        away = ring.difference(self.bld.buffer(2.0)) if not self.bld.is_empty else ring
+        away = ring.difference(self.buf("bld", 2.0)) if not self.bld.is_empty else ring
         if not self.alley_area.is_empty:
-            self.line_strip(away.intersection(self.alley_area.buffer(0.5)), f"{pid}/alleyfence",
+            self.line_strip(away.intersection(self.buf("alley_area", 0.5)), f"{pid}/alleyfence",
                             "fence" if rng.random() < 0.6 else "hedge")
         if rng.random() < 0.6:
-            street = away.intersection(self.roads.buffer(0.5))
+            street = away.intersection(self.buf("roads", 0.5))
             if not self.alley_area.is_empty:
-                street = street.difference(self.alley_area.buffer(1.0))
+                street = street.difference(self.buf("alley_area", 1.0))
             self.line_strip(street, f"{pid}/street", "hedge")
 
     def front_strip(self, P, pid, rng, L, S, u):
@@ -375,7 +384,7 @@ class _Planner:
             if line.length < 8:
                 continue
             rng = make_rng(self.seed, "alley", r.id)
-            band = line.buffer(w / 2 + 1.7, cap_style=2).difference(self.roads).difference(self.others).difference(self.bld.buffer(0.25))
+            band = line.buffer(w / 2 + 1.7, cap_style=2).difference(self.roads).difference(self.others).difference(self.buf("bld", 0.25))
             for j, band_part in enumerate(_explode(band)):
                 if band_part.area > 2.0:
                     self.poly("garden_ground", band_part, f"{r.id}/band{j}", kind="alley_bed")
@@ -402,7 +411,7 @@ class _Planner:
                 for k, d in enumerate((2.6, line.length - 2.6)):
                     p, q = line.interpolate(d), line.interpolate(d + (1 if k == 0 else -1))
                     ang = math.degrees(math.atan2(q.y - p.y, q.x - p.x)) + 90
-                    if not self.bld.buffer(0.4).intersects(Point(p.x, p.y).buffer(1.8)):
+                    if not self.buf("bld", 0.4).intersects(Point(p.x, p.y).buffer(1.8)):
                         self.pt("garden_arbor", p.x, p.y, f"{r.id}/arbor{k}", angle=round(ang % 360, 1))
 
     def osm_bed(self, s):
@@ -426,13 +435,15 @@ class _Planner:
 
     def park(self, g):
         rng = make_rng(self.seed, "parkplants", g.id)
-        P = _valid(rings_to_polygon(g.rings)).buffer(-1.3).difference(self.roads.buffer(0.2)).difference(self.paths)
+        P = _valid(rings_to_polygon(g.rings)).buffer(-1.3).difference(self.buf("roads", 0.2)).difference(self.paths)
         if not self.bld.is_empty:
-            P = P.difference(self.bld.buffer(1.0))
+            P = P.difference(self.buf("bld", 1.0))
         if P.is_empty:
             return
         area = P.area
-        trees = MultiPoint(self.trees) if self.trees else None
+        if not hasattr(self, "_trees_mp"):
+            self._trees_mp = MultiPoint(self.trees) if self.trees else None  # built once, not per park
+        trees = self._trees_mp
         for c in range(min(60, int(area / 260))):
             q = _random_in(P, rng)
             if q is None or (trees is not None and trees.distance(q) < 2.5):
@@ -458,9 +469,9 @@ def _random_in(poly, rng, tries=12):
         return None
     x0, y0, x1, y1 = poly.bounds
     for _ in range(tries):
-        p = Point(rng.uniform(x0, x1), rng.uniform(y0, y1))
-        if poly.contains(p):
-            return p
+        x, y = rng.uniform(x0, x1), rng.uniform(y0, y1)
+        if shapely.contains_xy(poly, x, y):
+            return Point(x, y)
     return None
 
 
