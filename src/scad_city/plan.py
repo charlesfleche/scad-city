@@ -87,6 +87,14 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
     x0, y0, x1, y1 = ext_poly.bounds
     center = [(x0 + x1) / 2, (y0 + y1) / 2]
     radius = math.hypot(x1 - x0, y1 - y0) / 2
+    # oriented bounding rectangle -> (half long side, half short side, long axis angle in deg [0,180))
+    mrr = list(ext_poly.minimum_rotated_rectangle.exterior.coords)
+    e = sorted([(math.dist(mrr[i], mrr[i + 1]), mrr[i], mrr[i + 1]) for i in range(2)], reverse=True)
+    ang = math.degrees(math.atan2(e[0][2][1] - e[0][1][1], e[0][2][0] - e[0][1][0])) % 180
+    rect = [_r(e[0][0] / 2), _r(e[1][0] / 2), _r(ang)]
+    rc = ext_poly.minimum_rotated_rectangle.centroid
+    if rect[0] > 1.6 * rect[1]:
+        center = [rc.x, rc.y]
 
     culled = {n: cull_shapes(by_type.get(n, []), t.kind, cull) for n, t in types.items()}
     # service roads inside parking lots are part of the parking surface: drop them
@@ -200,11 +208,13 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
         layer_files.append(str(lf))
         deps_l = " ".join(f"assets_{n}" for n, t in types.items() if t.layer == layer and n in phonies)
         edges.append(f"build {lf}: layer {lp} | {core} || {deps_l}\n")
-    civic = [Polygon(g.rings[0]).centroid for g in culled.get("building_civic", [])]
+    civic_polys = sorted((Polygon(g.rings[0]) for g in culled.get("building_civic", [])), key=lambda p: -p.area)
+    # many civic buildings: look at the largest one that is not a huge slab (church/school, not an arena)
+    civic = [p.centroid for p in ([q for q in civic_polys if q.area < 4000][:1] if len(civic_polys) > 4 else civic_polys)]
     focus = [_r(sum(p.x for p in civic) / len(civic)), _r(sum(p.y for p in civic) / len(civic))] if civic else center
     sj = build / "params" / "scene.json"
     write_json_if_changed(sj, {"area": doc.area, "seed": seed, "center": [_r(v) for v in center],
-                               "radius": _r(radius), "focus": focus, "layers": list(layer_items), "svg": str(svg_path)})
+                               "radius": _r(radius), "rect": rect, "focus": focus, "layers": list(layer_items), "svg": str(svg_path)})
     scene = build / "scene" / "scene.usda"
     asset_deps = " ".join(f"assets_{n}" for n in phonies)
     edges.append(f"build {scene}: scene {sj} {' '.join(layer_files)} | {core}\n")

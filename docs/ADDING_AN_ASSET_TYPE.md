@@ -110,7 +110,7 @@ ninja build alike. Re-run `fetch` + `svg` so the SVG contains the new shapes.
 ## Triangle budget tips
 
 Target: a few hundred triangles per tree/lamp, 200-2000 per building, < 300k for the whole test
-block (`scad-city stats build/scene/scene.usda`). Tessellation tolerance is coarse on purpose.
+block (`scad-city stats build/psc/scene/scene.usda`). Tessellation tolerance is coarse on purpose.
 
 - Prefer boxes and few-sided cylinders; round things with `tolerance`/`angular` on the class
   (larger = fewer triangles; trees use 0.5 / 1.2).

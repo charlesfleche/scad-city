@@ -163,7 +163,7 @@ def scene(scene_json, layers, output):
 
     m = json.loads(Path(scene_json).read_text())
     usdio.write_scene(output, list(layers), m["center"], m["radius"] * 0.5,
-                      {"command": argv(), "area": m["area"], "seed": m["seed"]}, focus=m.get("focus"))
+                      {"command": argv(), "area": m["area"], "seed": m["seed"]}, focus=m.get("focus"), rect=m.get("rect"))
 
 
 @main.command()

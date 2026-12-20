@@ -13,12 +13,12 @@ scad-city fetch  ──► build/osm/<area>.json        (Overpass cache, not com
 scad-city svg    ──► scenes/<area>/scene.svg      (COMMITTED source of truth, hand-editable)
 uvx ninja        ──► build.ninja (static, committed)
                        ├─ uv sync
-                       ├─ scad-city plan scene.svg -> build/scene.ninja + build/params/**.json
-                       └─ ninja -f build/scene.ninja
-                             ├─ scad-city asset ...    -> build/assets/<type>/<key>.usda + .vN.usdc
-                             ├─ scad-city library ...  -> build/assets/<type>/<type>.usda + .vN.usdc
-                             ├─ scad-city layer ...    -> build/scene/layers/<layer>.usda
-                             ├─ scad-city scene ...    -> build/scene/scene.usda
+                       ├─ scad-city plan scene.svg -> build/<area>/scene.ninja + build/<area>/params/**.json
+                       └─ ninja -f build/<area>/scene.ninja
+                             ├─ scad-city asset ...    -> build/<area>/assets/<type>/<key>.usda + .vN.usdc
+                             ├─ scad-city library ...  -> build/<area>/assets/<type>/<type>.usda + .vN.usdc
+                             ├─ scad-city layer ...    -> build/<area>/scene/layers/<layer>.usda
+                             ├─ scad-city scene ...    -> build/<area>/scene/scene.usda
                              ├─ scad-city sheet ...    -> build/sheets/<type>.usda
                              └─ scad-city render ...   -> build/renders/*.png
 ```
@@ -43,7 +43,7 @@ No 3D asset is committed. Everything under `build/` is generated.
   scene root; reading/writing `scad_city` metadata.
 - `assetgen.py` — param spec -> meshes -> asset layers (`asset`, `library`, `generate`).
 - `svgbuild.py` — OSM data -> SVG (the `svg` command).
-- `plan.py` — SVG -> culling -> param randomization -> param JSON files + build/scene.ninja.
+- `plan.py` — SVG -> culling -> param randomization -> param JSON files + build/<area>/scene.ninja.
 - `render.py` — locate and run `usdrecord` (see Rendering).
 - `sheet.py` — contact sheets.
 - `palette.py` — shared color palettes for the style.
@@ -135,12 +135,12 @@ Z-up, metersPerUnit = 1. Meshes carry `primvars:displayColor` (vertex interpolat
 `subdivisionScheme = "none"`, normals. No materials needed.
 
 ```
-build/assets/<type>/<key>.usda          # interface layer, defaultPrim = <key>
+build/<area>/assets/<type>/<key>.usda          # interface layer, defaultPrim = <key>
   def Xform "<key>" (kind = "component", variantSets = "variant")
       variant "v0": def Xform "geo" (payload = @./<key>.v0.usdc@)
-build/assets/<type>/<key>.vN.usdc       # geometry, defaultPrim "geo"
-build/scene/layers/<layer>.usda         # prims under /World/<layer>/..., references to assets
-build/scene/scene.usda                  # sublayers all layers, camera(s), lights
+build/<area>/assets/<type>/<key>.vN.usdc       # geometry, defaultPrim "geo"
+build/<area>/scene/layers/<layer>.usda         # prims under /World/<layer>/..., references to assets
+build/<area>/scene/scene.usda                  # sublayers all layers, camera(s), lights
 ```
 
 Scene prims (`/World/<layer>/<name>`) reference the asset, set the `variant` selection chosen

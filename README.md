@@ -7,7 +7,7 @@ Writing your own asset types: `docs/ADDING_AN_ASSET_TYPE.md`.
 ```
 scad-city fetch   -> build/osm/<area>.json        (Overpass cache, not committed)
 scad-city svg     -> scenes/<area>/scene.svg      (committed, human-editable source of truth)
-uvx ninja         -> build/scene/scene.usda       (+ contact sheets and renders)
+uvx ninja         -> build/psc/scene/scene.usda       (+ contact sheets and renders)
 ```
 
 No 3D asset is committed: everything under `build/` is generated.
@@ -31,8 +31,9 @@ uv run scad-city svg --area psc \
 uvx ninja
 ```
 
-Outputs: `build/scene/scene.usda` (open it in usdview), `build/renders/scene.png`,
-`build/renders/scene_top.png`, `build/sheets/<type>.{usda,png}`, `build/stats.txt`.
+Outputs (test block, in `build/psc/`): `scene/scene.usda` (open it in usdview), `renders/scene.png`,
+`renders/scene_top.png`, `sheets/<type>.{usda,png}`, `stats.txt`. The full area is
+`uvx ninja -f full.ninja` -> `build/psc-full/`.
 Edit `scenes/psc/scene.svg` in Inkscape (move/delete shapes, change `city:p-*` attributes,
 resize the red `cull` layer shape) and run `uvx ninja` again: only what changed is rebuilt.
 
@@ -40,14 +41,15 @@ Tests (offline, a few seconds): `uv run pytest`.
 
 ### Another area
 
-`fetch` + `svg` with a new `--area name`, then build it. The top-level `build.ninja` has a
-single `svg = ...` variable (ninja cannot override variables from its command line), so
-either edit that line, or skip the top-level file and run the two steps it wraps:
+Every area has its own build dir, `build/<area>/` (`<area>` = the SVG's `city:area`, else its
+folder name), so areas never overwrite each other. `fetch` + `svg` with a new `--area name`, then:
 
 ```sh
-uv run scad-city plan scenes/<name>/scene.svg     # writes build/scene.ninja + build/params/**
-uvx ninja -f build/scene.ninja                    # builds assets, layers, scene, sheets, renders
+uv run scad-city plan scenes/<name>/scene.svg     # writes build/<name>/scene.ninja + params/**
+uvx ninja -f build/<name>/scene.ninja             # assets, layers, scene, sheets, renders
 ```
+
+or copy `full.ninja` (it only sets `area = <name>`) and run `uvx ninja -f <copy>.ninja`.
 
 ### The whole of north Pointe-Saint-Charles (canal to railway)
 
@@ -55,7 +57,7 @@ The cull polygon below follows the south bank of the Lachine Canal (north-west s
 CN railway (Subdivision Montréal and the line to the apex near the canal, south-east side) and
 Autoroute 15 / Rue Wellington end (south-west). It was checked on a rendering of the SVG.
 Expect on the order of 3,500 residential buildings, 9,000 trees and 4,500 road segments:
-a big build, so run `scad-city stats build/scene/scene.usda` afterwards to check the triangle
+a big build, so run `scad-city stats build/psc-full/scene/scene.usda` afterwards to check the triangle
 budget before trying it on a Switch.
 
 ```sh
@@ -64,8 +66,7 @@ uv run scad-city fetch --area psc-full --bbox 45.4745,-73.5760,45.4925,-73.5440
 uv run scad-city svg --area psc-full --cull "45.4774,-73.5755 45.4815,-73.5698 45.4860,-73.5632 45.4886,-73.5582 45.4901,-73.5567 45.4871,-73.5564 45.4844,-73.5567 45.4823,-73.5579 45.4806,-73.5602 45.4790,-73.5629 45.4772,-73.5660 45.4763,-73.5701 45.4759,-73.5755"
 # -> scenes/psc-full/scene.svg  (open it in Inkscape to adjust the red cull shape)
 
-uv run scad-city plan scenes/psc-full/scene.svg && uvx ninja -f build/scene.ninja
-# or: set `svg = scenes/psc-full/scene.svg` in build.ninja and run `uvx ninja`
+uvx ninja -f full.ninja        # plan + build everything into build/psc-full/ (scenes/psc-full/scene.svg is committed)
 ```
 
 The south-west end is clipped by the bbox; widen the western longitude to extend towards
@@ -81,7 +82,7 @@ Rue Saint-Patrick / Côte-Saint-Paul.
 | `assets describe TYPE` | params, layer, kind, OSM queries of an asset type |
 | `fetch --bbox S,W,N,E [--area NAME] [-o FILE] [--force]` | download OSM data (Overpass) for all registered types into a cache file (default `build/osm/<area>.json`) |
 | `svg [--osm FILE] [--area NAME] [-o FILE] [--cull "lat,lon ..."] [--seed N]` | build the editable scene SVG (default `scenes/<area>/scene.svg`); keeps the existing cull layer and origin |
-| `plan SVG [-o build/scene.ninja] [--depfile F]` | cull, randomize params, write `build/params/**.json` and the inner ninja file |
+| `plan SVG [-o build/<area>/scene.ninja] [--depfile F]` | cull, randomize params, write `build/<area>/params/**.json` and the inner ninja file |
 | `asset SPEC.json... (-o X.usda \| --outdir DIR)` | build assets (all variants) from param specs; run by ninja |
 | `library SPEC.json -o X.usda` | same as `asset`, for shared instanced libraries (trees, lamps, ...) |
 | `layer MANIFEST.json -o X.usda` | write a scene layer (`/World/<layer>/...` referencing assets) |
@@ -103,12 +104,12 @@ uv run scad-city sheet tree --seed 2 -o build/sheets/tree.usda            # new 
 ## USD structure
 
 ```
-build/assets/<type>/<key>.usda        interface layer: /<key> (kind = component) with a `variant`
+build/<area>/assets/<type>/<key>.usda        interface layer: /<key> (kind = component) with a `variant`
                                       variant set (v0, v1, ...); each variant payloads <key>.vN.usdc
-build/assets/<type>/<key>.vN.usdc     geometry of variant N: /geo/mesh (vertex colors, no materials)
-build/scene/layers/<layer>.usda       /World/<layer>/<prim> references to the assets above
-build/scene/scene.usda                sublayers all layers; /World/cameras/{iso,top}, lights, backdrop
-build/sheets/<type>.usda              contact sheet: /World/items/<label>, labels and cameras
+build/<area>/assets/<type>/<key>.vN.usdc     geometry of variant N: /geo/mesh (vertex colors, no materials)
+build/<area>/scene/layers/<layer>.usda       /World/<layer>/<prim> references to the assets above
+build/<area>/scene/scene.usda                sublayers all layers; /World/cameras/{iso,top}, lights, backdrop
+build/<area>/sheets/<type>.usda              contact sheet: /World/items/<label>, labels and cameras
 ```
 
 - **Asset kinds.** *footprint* (buildings): one asset per footprint, variants are alternative
