@@ -19,17 +19,18 @@ class StreetLamp(AssetType):
     layer = "street_furniture"
     kind = "instanced"
     geometry = "point"
+    variant_names = ["green_pole", "black_pole", "brown_pole"]
     variant_count = 3
-    svg_color = "#f2c230"
-    svg_radius = 1.2
+    guide_color = "#f2c230"
+    guide_radius = 1.2
     tolerance = 0.2
     angular = 1.2
     params = [
         Param("height", float, 5.5, "Pole height (m)", range=(4.8, 6.5)),
         Param("angle", float, 0.0, "Rotation around Z (deg): the arm points to +Y",
-              from_svg=True, placement=True),
+              from_osm=True, placement=True),
         Param("scale", float, 1.0, "Uniform scale, placement only", range=(1.0, 1.0),
-              from_svg=True, placement=True),
+              from_osm=True, placement=True),
     ]
 
     def overpass(self):

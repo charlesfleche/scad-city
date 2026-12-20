@@ -55,11 +55,12 @@ class Ground(AssetType):
     layer = "ground"
     kind = "aggregate"
     geometry = "polygon"
+    variant_names = ["default"]
     variant_count = 1
-    svg_color = "#9ad77a"
+    guide_color = "#9ad77a"
     params = [
-        Param("landuse", str, "residential", "Land class of each polygon (per-shape SVG param)",
-              choices=sorted(LANDUSE_COLORS), from_svg=True),
+        Param("landuse", str, "residential", "Land class of each polygon (per-shape OSM param)",
+              choices=sorted(LANDUSE_COLORS), from_osm=True),
         Param("slab_depth", float, 8.0, "Thickness of the diorama base slab (m)", range=(8.0, 8.0)),
     ]
 
@@ -70,12 +71,11 @@ class Ground(AssetType):
     def match(self, tags):
         return classify(tags) is not None
 
-    def svg_params(self, tags):
+    def osm_params(self, tags):
         return {"landuse": classify(tags)}
 
-    def svg_style(self, shape):
-        c = LANDUSE_COLORS.get(shape.params.get("landuse"), LANDUSE_COLORS["default"])
-        return f"fill:{c};fill-opacity:0.75;stroke:#555555;stroke-width:0.3"
+    def shape_color(self, shape):
+        return LANDUSE_COLORS.get(shape.params.get("landuse"), LANDUSE_COLORS["default"])
 
     def build_aggregate(self, shapes, params, variant, rng, extent, water):
         """Diorama slab: soil block, a thin topsoil cap, then landuse tiles; the canal is carved

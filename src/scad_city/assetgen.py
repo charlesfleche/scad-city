@@ -39,7 +39,7 @@ def build_asset(spec: dict, out: str | Path, command: list[str]):
             "kind": t.kind, "params": brief}
     vmeta = [{"params": (spec["variant_params"][i] if spec.get("variant_params") else brief),
               "triangles": m.triangle_count} for i, m in enumerate(meshes)]
-    usdio.write_asset(out, spec["key"], meshes, meta, vmeta)
+    usdio.write_asset(out, spec["key"], meshes, meta, vmeta, t.get_variant_names())
     return meshes
 
 

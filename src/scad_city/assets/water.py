@@ -20,8 +20,9 @@ class Water(AssetType):
     layer = "water"
     kind = "aggregate"
     geometry = "polygon"
+    variant_names = ["default"]
     variant_count = 1
-    svg_color = "#4aa3d8"
+    guide_color = "#4aa3d8"
     params: list = []
 
     def overpass(self):

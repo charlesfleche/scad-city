@@ -16,15 +16,16 @@ class Bench(AssetType):
     layer = "street_furniture"
     kind = "instanced"
     geometry = "point"
+    variant_names = ["orange_wood", "green_wood", "light_wood"]
     variant_count = 3
-    svg_color = "#8a5a2b"
-    svg_radius = 1.2
+    guide_color = "#8a5a2b"
+    guide_radius = 1.2
     params = [
         Param("length", float, 1.7, "Bench length (m)", range=(1.5, 2.0)),
-        Param("angle", float, 0.0, "Rotation around Z (deg)", range=(0, 360), from_svg=True,
+        Param("angle", float, 0.0, "Rotation around Z (deg)", range=(0, 360), from_osm=True,
               placement=True),
         Param("scale", float, 1.0, "Uniform scale, placement only", range=(1.0, 1.0),
-              from_svg=True, placement=True),
+              from_osm=True, placement=True),
     ]
 
     def overpass(self):

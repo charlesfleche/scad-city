@@ -32,6 +32,7 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
     """Write a sheet stage with `n` samples (all variants x several footprints for buildings)."""
     t = registry.get(type_name)
     overrides = overrides or {}
+    names = t.get_variant_names()
     items = []  # (label, mesh, spec/params meta)
     refs: dict[str, dict] = {}  # label -> {"asset", "variant"}: cells referencing the scene library
     if t.kind == "aggregate":
@@ -44,8 +45,8 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
         for r in range(rows):
             spec = sample_spec(t, seed + r, overrides, index=r)
             for v in range(t.variant_count):
-                items.append((f"r{r}_v{v}", build_mesh(t, spec, v),
-                              {"variant": v, **{k: x for k, x in spec["params"].items() if k != "footprint"}}))
+                items.append((f"r{r}_{names[v]}", build_mesh(t, spec, v),
+                              {"variant": v, "variant_name": names[v], **{k: x for k, x in spec["params"].items() if k != "footprint"}}))
     else:
         cols = max(1, math.ceil(math.sqrt(n * 1.6)))
         # row 0: every variant of the library the scene uses (referenced, variant-switchable)
@@ -56,10 +57,10 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
             lib = load_spec(lib_json)
             cols = max(cols, t.variant_count)
             for v in range(t.variant_count):
-                label = f"lib_v{v}"
-                items.append((label, build_mesh(t, lib, v), {"variant": v, "library": str(lib_usda),
+                label = f"lib_{names[v]}"
+                items.append((label, build_mesh(t, lib, v), {"variant": v, "variant_name": names[v], "library": str(lib_usda),
                                                              **lib["variant_params"][v]}))
-                refs[label] = {"asset": lib_usda, "variant": f"v{v}"}
+                refs[label] = {"asset": lib_usda, "variant": names[v]}
             while len(items) % cols:  # pad the row so the randomized samples start on a new one
                 items.append((f"pad{len(items)}", _empty(), {}))
         # then n randomized samples (new params per cell, one variant each)
@@ -67,7 +68,8 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
             spec = sample_spec(t, seed * 1000 + i, overrides)
             v = i % t.variant_count
             spec["key"] = f"{t.name}_{i}"
-            items.append((f"item{i}", build_mesh(t, spec, v), {"variant": v, **spec["variant_params"][v]}))
+            items.append((f"item{i}_{names[v]}", build_mesh(t, spec, v),
+                          {"variant": v, "variant_name": names[v], **spec["variant_params"][v]}))
     extents = [(m.points.max(0) - m.points.min(0)) if len(m.points) else np.zeros(3) for _, m, _ in items]
     cell = max(max(float(e[0]), float(e[1])) for e in extents) * 1.25 + 2
     rows = math.ceil(len(items) / cols)

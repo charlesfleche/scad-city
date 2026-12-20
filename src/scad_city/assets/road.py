@@ -42,14 +42,15 @@ class Road(AssetType):
     layer = "roads"
     kind = "aggregate"
     geometry = "line"
+    variant_names = ["default"]
     variant_count = 1
-    svg_color = "#6a6f7c"
+    guide_color = "#6a6f7c"
     params = [
         Param("highway", str, "residential", "OSM highway class",
-              choices=sorted([*WIDTHS, *PATHS]), from_svg=True),
-        Param("width", float, 7.0, "Carriageway / path width in meters", range=(1.5, 14), from_svg=True),
-        Param("footway", str, "", "OSM footway subtype (crossing is drawn as a zebra)", from_svg=True),
-        Param("service", str, "", "OSM service subtype (parking_aisle becomes a parking surface)", from_svg=True),
+              choices=sorted([*WIDTHS, *PATHS]), from_osm=True),
+        Param("width", float, 7.0, "Carriageway / path width in meters", range=(1.5, 14), from_osm=True),
+        Param("footway", str, "", "OSM footway subtype (crossing is drawn as a zebra)", from_osm=True),
+        Param("service", str, "", "OSM service subtype (parking_aisle becomes a parking surface)", from_osm=True),
         Param("sidewalk", float, 2.4, "Sidewalk width on each side (m)", range=(2.4, 2.4)),
     ]
 
@@ -64,7 +65,7 @@ class Road(AssetType):
             return tags.get("footway") != "sidewalk" and tags.get("indoor") is None
         return False
 
-    def svg_params(self, tags):
+    def osm_params(self, tags):
         hw = tags["highway"]
         w = WIDTHS.get(hw) or PATHS[hw]
         if tags.get("lanes", "").isdigit() and hw in WIDTHS and hw != "service":

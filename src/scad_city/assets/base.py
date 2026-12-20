@@ -1,13 +1,14 @@
 """Asset type plugin interface: `Param`, `Shape`, `Part` and the `AssetType` base class.
 
 To add an asset type: subclass `AssetType`, fill in `name`, `layer`, `kind`, `params`,
-`overpass()`/`match()`/`to_svg()` (OSM -> SVG shapes) and `build()` (params -> geometry),
+`overpass()`/`match()`/`osm_params()` (OSM -> flat guide shapes) and `build()` (params -> geometry),
 then register it in `scad_city.registry.BUILTIN` or via the `scad_city.assets` entry point.
 """
 
 from __future__ import annotations
 
 import random
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -22,11 +23,16 @@ class Param:
     help: str
     choices: list | None = None
     range: tuple | None = None  # (min, max), used for randomization
-    from_svg: bool = False  # True: the SVG stage may set it from OSM data
+    from_svg: bool = False  # True: known from OSM (written to osm.usda as `city:<name>`); alias: from_osm
+    from_osm: bool = False  # same meaning as from_svg (new name); either flag works
     placement: bool = False  # per-instance placement param (angle, scale), not shape geometry
 
+    @property
+    def known_from_osm(self) -> bool:
+        return self.from_svg or self.from_osm
+
     def parse(self, value) -> Any:
-        """Convert a string (from SVG/CLI) to the param type."""
+        """Convert a string (from USD/CLI) to the param type."""
         if self.type is bool:
             return value if isinstance(value, bool) else str(value).lower() in ("1", "true", "yes")
         return self.type(value)
@@ -43,7 +49,8 @@ class Param:
 
 @dataclass
 class Shape:
-    """A geometry in the scene SVG. Coordinates are local meters (x east, y north).
+    """In-memory record of one OSM element (or generated element) before it becomes a guide
+    prim in osm.usda, and what `plan` reads back from the composed stage. Coordinates are local meters (x east, y north).
 
     polygon: rings[0] is the exterior, the others are holes.
     polyline: rings[0] is the line. point: rings[0][0] is the position.
@@ -51,9 +58,11 @@ class Shape:
 
     kind: str  # "polygon" | "polyline" | "point"
     rings: list[list[tuple[float, float]]]
-    params: dict = field(default_factory=dict)  # only SVG-known params
+    params: dict = field(default_factory=dict)  # only the params OSM knows (`city:<name>` attributes)
     id: str = ""
     asset: str = ""
+    tags: dict = field(default_factory=dict)  # raw OSM tags (kept in the prim's customData)
+    prim: str = ""  # USD prim path (set when read back from a composed stage)
 
 
 @dataclass
@@ -73,22 +82,25 @@ class AssetType:
     geometry: str = "polygon"  # OSM geometry wanted: polygon | line | point
     params: list[Param] = []
     variant_count: int = 3
-    svg_color: str = "#cccccc"  # human-facing color in the SVG
-    svg_radius: float = 2.0  # radius of point markers in the SVG
+    variant_names: list[str] = []  # human-readable variant names, one per variant (USD variant set)
+    guide_color: str | None = None  # displayColor of the flat guide polygons (hex); default grey
+    guide_radius: float = 2.0  # radius (m) of the disc drawn for point proxies
     sample_scale: float = 1.0  # size of the sample footprints used by contact sheets
     tolerance: float = 0.12  # tessellation tolerance (m) and angular tolerance (rad)
     angular: float = 0.55
 
-    # ---- OSM -> SVG -------------------------------------------------------------
-    def svg_style(self, shape: Shape) -> str:
-        """CSS style for the human-facing SVG (never used by the 3D pipeline)."""
-        c = self.svg_color
-        if shape.kind == "polygon":
-            return f"fill:{c};fill-opacity:0.8;stroke:#333333;stroke-width:0.25"
-        if shape.kind == "polyline":
-            w = shape.params.get("width", 2)
-            return f"fill:none;stroke:{c};stroke-width:{w};stroke-linecap:butt;stroke-opacity:0.8"
-        return f"fill:{c};stroke:#222222;stroke-width:0.3"
+    # ---- OSM -> guide -----------------------------------------------------------
+    def shape_color(self, shape: Shape) -> str:
+        """Hex displayColor of a guide (override for per-shape colors, e.g. landuse)."""
+        return self.guide_color or getattr(self, "svg_color", None) or "#cccccc"
+
+    def get_variant_names(self) -> list[str]:
+        """`variant_names`, or derived names (`variant_0`...) when a type does not define them."""
+        names = list(self.variant_names)
+        if (len(names) != self.variant_count or len(set(names)) != len(names)
+                or not all(re.fullmatch(r"[A-Za-z_]\w*", n) for n in names)):
+            names = [f"variant_{i}" for i in range(self.variant_count)]
+        return names
 
     def overpass(self) -> list[str]:
         """Overpass QL statements (no bbox, no trailing `;`), e.g. `way["building"]`."""
@@ -98,16 +110,24 @@ class AssetType:
         """Does an OSM element with these tags belong to this type?"""
         return False
 
-    def svg_params(self, tags: dict) -> dict:
-        """SVG-known params extracted from OSM tags."""
+    def osm_params(self, tags: dict) -> dict:
+        """Params OSM knows, from the element tags: written as `city:<name>` attributes in
+        osm.usda and fed to `randomize()`. Only put what OSM actually says (no random choices)."""
+        return self.svg_params(tags)
+
+    def svg_params(self, tags: dict) -> dict:  # legacy name of osm_params (kept for old types)
         return {}
 
-    def to_svg(self, el: dict, osm, proj) -> list[Shape]:
-        """Turn an OSM element into SVG shapes with the params the SVG knows."""
+    def to_guide(self, el: dict, osm, proj) -> list[Shape]:
+        """Turn an OSM element into `Shape`s (one guide prim each). Default: geometry from
+        `self.geometry` + `osm_params()`. Override for special cases (filtering, one shape per segment)."""
+        return self.to_svg(el, osm, proj)
+
+    def to_svg(self, el: dict, osm, proj) -> list[Shape]:  # legacy name of to_guide (kept for old types)
         geom = osm.geometry(el, self.geometry, proj)
         if geom is None or geom.is_empty:
             return []
-        params = self.svg_params(el.get("tags", {}))
+        params = self.osm_params(el.get("tags", {}))
         out = []
         for i, g in enumerate(getattr(geom, "geoms", [geom])):
             sid = f"{el['type']}/{el['id']}" + (f"#{i}" if i else "")
@@ -115,16 +135,18 @@ class AssetType:
         return [s for s in out if s]
 
     def generate(self, shapes_by_asset: dict[str, list[Shape]], seed) -> list[Shape]:
-        """Optionally invent extra shapes from the other layers (e.g. trees in parks)."""
+        """Optionally invent extra shapes from the other layers (e.g. trees in parks). Called by
+        `fetch`; the shapes are written to osm.usda as `gen_<asset>_<hash>` prims (deterministic),
+        so they can be deselected like any OSM element. Give each one a stable `id`."""
         return []
 
     # ---- randomization / geometry ----------------------------------------------
-    def randomize(self, svg_params: dict, rng: random.Random) -> dict:
-        """Full parameter set: SVG values win, the rest is randomized."""
+    def randomize(self, osm_params: dict, rng: random.Random) -> dict:
+        """Full parameter set: OSM / override values win, the rest is randomized."""
         out = {}
         for p in self.params:
-            if p.name in svg_params:
-                out[p.name] = p.parse(svg_params[p.name])
+            if p.name in osm_params:
+                out[p.name] = p.parse(osm_params[p.name])
             else:
                 out[p.name] = p.random(rng)
         return out
@@ -152,8 +174,8 @@ class AssetType:
                 extra.append(f"choices={p.choices}")
             if p.range:
                 extra.append(f"range={p.range}")
-            if p.from_svg:
-                extra.append("from-svg")
+            if p.known_from_osm:
+                extra.append("from-osm")
             lines.append(f"    {p.name} ({p.type.__name__}, default={p.default!r}) {p.help} "
                          + " ".join(extra))
         return "\n".join(lines)

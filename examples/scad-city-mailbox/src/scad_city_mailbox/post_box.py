@@ -13,15 +13,16 @@ class PostBox(AssetType):
     kind = "instanced"  # one shared library, one referencing prim per OSM node
     geometry = "point"
     variant_count = 3
-    svg_color = "#c8102e"
-    svg_radius = 1.0
+    variant_names = ["crimson_cabinet", "red_cabinet", "orange_drum"]  # shown in usdview's variant set
+    guide_color = "#c8102e"  # displayColor of the flat guide in osm.usda
+    guide_radius = 1.0  # radius (m) of the guide disc
     params = [
         Param("height", float, 1.35, "Box height (m)", range=(1.2, 1.5)),
         Param("width", float, 0.55, "Box width (m)", range=(0.45, 0.65)),
-        Param("angle", float, 0.0, "Rotation around Z (deg)", range=(0, 360), from_svg=True,
+        Param("angle", float, 0.0, "Rotation around Z (deg)", range=(0, 360), from_osm=True,
               placement=True),
         Param("scale", float, 1.0, "Uniform scale, placement only", range=(1.0, 1.0),
-              from_svg=True, placement=True),
+              from_osm=True, placement=True),
     ]
 
     # Overpass QL statement (the bbox is added by `scad-city fetch`)
@@ -31,7 +32,7 @@ class PostBox(AssetType):
     def match(self, tags):
         return tags.get("amenity") == "post_box"
 
-    # to_svg() is inherited: a point shape carrying svg_params(); we have none to read from OSM.
+    # to_guide() is inherited: a point shape carrying osm_params(); we have none to read from OSM.
 
     def build(self, params, variant, rng):
         h, w = params["height"], params["width"]

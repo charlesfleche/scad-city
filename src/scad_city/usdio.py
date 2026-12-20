@@ -78,6 +78,44 @@ def _from_usd(o):
     return o
 
 
+# ---- Sdf-level authoring helpers (keep `over` ancestors, fast for 20k prims) ------------------
+def sdf_prim(layer: Sdf.Layer, path: str, type_name: str | None = None) -> Sdf.PrimSpec:
+    """The prim spec at `path`; ancestors are created as `over`. With `type_name` the prim itself
+    becomes a `def` of that type ("" = typeless def)."""
+    spec = Sdf.CreatePrimInLayer(layer, path)
+    if type_name is not None:
+        spec.specifier = Sdf.SpecifierDef
+        spec.typeName = type_name
+    return spec
+
+
+def sdf_attr(prim: Sdf.PrimSpec, name: str, type_name, value, custom=False, uniform=False,
+             **info) -> Sdf.AttributeSpec:
+    """Author attribute `name` (Sdf.ValueTypeNames.X) with a default value and optional metadata."""
+    a = Sdf.AttributeSpec(prim, name, type_name,
+                          Sdf.VariabilityUniform if uniform else Sdf.VariabilityVarying, custom)
+    a.default = value
+    for k, v in info.items():
+        a.SetInfo(k, v)
+    return a
+
+
+def sdf_xform_ops(prim: Sdf.PrimSpec, translate=None, angle=0.0, scale=1.0):
+    """translate / rotateZ (deg) / uniform scale, in that order (only the non-identity ones)."""
+    ops = []
+    if translate is not None and any(translate):
+        sdf_attr(prim, "xformOp:translate", Sdf.ValueTypeNames.Double3, Gf.Vec3d(*map(float, translate)))
+        ops.append("xformOp:translate")
+    if angle:
+        sdf_attr(prim, "xformOp:rotateZ", Sdf.ValueTypeNames.Double, float(angle))
+        ops.append("xformOp:rotateZ")
+    if scale and abs(scale - 1.0) > 1e-6:
+        sdf_attr(prim, "xformOp:scale", Sdf.ValueTypeNames.Float3, Gf.Vec3f(scale, scale, scale))
+        ops.append("xformOp:scale")
+    if ops:
+        sdf_attr(prim, "xformOpOrder", Sdf.ValueTypeNames.TokenArray, Vt.TokenArray(ops), uniform=True)
+
+
 def define_mesh(stage: Usd.Stage, path: str, mesh: Mesh) -> UsdGeom.Mesh:
     """Author a triangle mesh with vertex normals and vertex displayColor."""
     m = UsdGeom.Mesh.Define(stage, path)
@@ -109,18 +147,19 @@ def write_geometry_layer(path: str | Path, mesh: Mesh):
 
 
 def write_asset(usda_path: str | Path, key: str, meshes: list[Mesh], meta: dict,
-                variant_meta: list[dict] | None = None):
-    """Write `<key>.usda` (variant interface) and `<key>.v<i>.usdc` for each mesh."""
+                variant_meta: list[dict] | None = None, names: list[str] | None = None):
+    """Write `<key>.usda` (variant interface) and `<key>.v<i>.usdc` for each mesh. The USD
+    variants are called `names[i]` (human-readable; default `v<i>`), the files keep the index."""
     usda_path = Path(usda_path)
     stem = usda_path.with_suffix("")
     stage = new_stage(usda_path)
     root = UsdGeom.Xform.Define(stage, f"/{key}")
     stage.SetDefaultPrim(root.GetPrim())
     Usd.ModelAPI(root).SetKind("component")
-    names = [f"v{i}" for i in range(len(meshes))]
+    names = names or [f"v{i}" for i in range(len(meshes))]
     vset = root.GetPrim().GetVariantSets().AddVariantSet("variant")
     for i, (name, mesh) in enumerate(zip(names, meshes)):
-        usdc = f"{stem.name}.{name}.usdc"
+        usdc = f"{stem.name}.v{i}.usdc"
         write_geometry_layer(usda_path.parent / usdc, mesh)
         vset.AddVariant(name)
         vset.SetVariantSelection(name)
@@ -128,7 +167,7 @@ def write_asset(usda_path: str | Path, key: str, meshes: list[Mesh], meta: dict,
             geo = UsdGeom.Xform.Define(stage, f"/{key}/geo")
             geo.GetPrim().GetPayloads().AddPayload(f"./{usdc}")
             if variant_meta:
-                geo.GetPrim().SetCustomDataByKey(META_KEY, _to_usd_dict(variant_meta[i]))
+                geo.GetPrim().SetCustomDataByKey(META_KEY, _to_usd_dict({"index": i, "name": name, **variant_meta[i]}))
     vset.SetVariantSelection(names[0])
     root.GetPrim().SetCustomDataByKey(META_KEY, _to_usd_dict(meta))
     set_layer_meta(stage, meta)
@@ -142,36 +181,30 @@ def rel(from_file: str | Path, target: str | Path) -> str:
 
 
 def write_layer(path: str | Path, layer: str, items: list[dict], meta: dict):
-    """Scene layer: /World/<layer>/<name> prims referencing assets.
+    """Generated scene layer: `render` prims authored on the SAME paths as the OSM prims.
 
-    item = {name, asset, position, angle, variant, instanceable, type}
+    The layer holds only `over`s for the OSM prims (`/World/<layer>/<name>`, defined in osm.usda)
+    and one `def Xform "render"` child per item, referencing the asset.
+    item = {path: "/World/<layer>/<name>/render", asset, variant (name), position, angle, scale,
+            instanceable, type, meta}
     """
-    stage = new_stage(path)
-    world = UsdGeom.Xform.Define(stage, "/World")
-    stage.SetDefaultPrim(world.GetPrim())
-    root = UsdGeom.Xform.Define(stage, f"/World/{layer}")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    lay = Sdf.Layer.CreateNew(str(path))
+    lay.defaultPrim = "World"
     for it in items:
-        prim_path = f"/World/{layer}/{it['name']}"
-        xf = UsdGeom.Xform.Define(stage, prim_path)
-        prim = xf.GetPrim()
-        prim.GetReferences().AddReference(rel(path, it["asset"]))
-        x, y, z = it.get("position", (0, 0, 0))
-        if x or y or z:
-            xf.AddTranslateOp().Set(Gf.Vec3d(x, y, z))
-        if it.get("angle"):
-            xf.AddRotateZOp().Set(float(it["angle"]))
-        sc = it.get("scale", 1.0)
-        if sc and abs(sc - 1.0) > 1e-6:
-            xf.AddScaleOp().Set(Gf.Vec3f(sc, sc, sc))
+        prim = sdf_prim(lay, it["path"], "Xform")
+        prim.referenceList.Add(Sdf.Reference(rel(path, it["asset"])))
+        sdf_xform_ops(prim, it.get("position"), it.get("angle", 0.0), it.get("scale", 1.0))
         if it.get("variant"):
-            prim.GetVariantSets().GetVariantSet("variant").SetVariantSelection(it["variant"])
+            prim.variantSelections["variant"] = it["variant"]
         if it.get("instanceable"):
-            prim.SetInstanceable(True)
+            prim.SetInfo("instanceable", True)
         if it.get("meta"):
-            prim.SetCustomDataByKey(META_KEY, _to_usd_dict(it["meta"]))
-    del root
-    set_layer_meta(stage, meta)
-    stage.GetRootLayer().Save()
+            prim.customData = {META_KEY: _to_usd_dict(it["meta"])}
+    set_layer_meta(lay, meta)
+    lay.Save()
 
 
 def add_lights(stage: Usd.Stage, root="/World"):
@@ -251,13 +284,15 @@ def add_cameras(stage: Usd.Stage, center, radius: float, focus=None, rect=None):
         add_camera(stage, "/World/cameras/close", (focus[0], focus[1], 0), 26.0, elevation=36, azimuth=-15, focal=50)
 
 
-def write_scene(path: str | Path, layer_paths: list[str], center, radius: float, meta: dict, focus=None, rect=None):
-    """Scene root: sublayers + cameras + lights."""
+def write_scene(path: str | Path, layer_paths: list[str], selection: str | Path, center, radius: float,
+                meta: dict, focus=None, rect=None):
+    """Scene root: sublayers (generated layers, then the selection layer, which in turn sublayers
+    osm.usda), cameras, lights. Only this root layer is strongest, so cameras etc. live here."""
     stage = new_stage(path)
     world = UsdGeom.Xform.Define(stage, "/World")
     stage.SetDefaultPrim(world.GetPrim())
     root = stage.GetRootLayer()
-    for lp in layer_paths:
+    for lp in [*layer_paths, selection]:  # first = strongest
         root.subLayerPaths.append(rel(path, lp))
     add_cameras(stage, center, radius, focus, rect)
     add_lights(stage)
@@ -267,16 +302,17 @@ def write_scene(path: str | Path, layer_paths: list[str], center, radius: float,
 
 
 def triangle_counts(path: str | Path) -> dict:
-    """{layer: triangles} for a stage, counting instances (children of /World)."""
+    """{layer: triangles} for a stage: only `default`-purpose meshes of active prims, instances
+    counted (the OSM `guide` and `guide` meshes are not geometry of the scene)."""
     stage = Usd.Stage.Open(str(path))
     counts: dict[str, int] = {}
     world = stage.GetPrimAtPath("/World")
     for layer_prim in world.GetChildren():
-        if layer_prim.GetName() in ("cameras", "lights", "backdrop"):
+        if layer_prim.GetName() in ("cameras", "lights", "backdrop", "boundary"):
             continue
         total = 0
         for p in Usd.PrimRange(layer_prim, Usd.TraverseInstanceProxies()):
-            if p.IsA(UsdGeom.Mesh):
+            if p.IsA(UsdGeom.Mesh) and UsdGeom.Imageable(p).ComputePurpose() == UsdGeom.Tokens.default_:
                 fvc = UsdGeom.Mesh(p).GetFaceVertexCountsAttr().Get()
                 total += int((np.asarray(fvc) - 2).sum())
         counts[layer_prim.GetName()] = total

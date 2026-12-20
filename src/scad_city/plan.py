@@ -1,4 +1,4 @@
-"""SVG -> culling -> randomization -> param JSON files + build/scene.ninja (`scad-city plan`)."""
+"""Selection layer -> randomization -> param JSON files + build/<area>/scene.ninja (`scad-city plan`)."""
 
 from __future__ import annotations
 
@@ -10,8 +10,9 @@ from shapely.affinity import translate
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
-from . import registry, svgdoc
+from . import guide, registry
 from .assets.base import Shape
+from .geo import Projection
 from .util import make_rng, short_hash, slug, write_if_changed, write_json_if_changed
 
 CMD = "uv run --no-sync scad-city"
@@ -26,9 +27,8 @@ def _rings(rings):
     return [[[_r(x), _r(y)] for x, y in ring] for ring in rings]
 
 
-def cull_shapes(shapes: list[Shape], kind: str, cull) -> list[Shape]:
-    """Keep what lies inside the cull area (centroid test for footprints/points, clipping for
-    aggregates). `cull` None keeps everything."""
+def clip_aggregate(shapes: list[Shape], cull) -> list[Shape]:
+    """Clip lines/landuse polygons of aggregate types to the boundary (None keeps everything)."""
     if cull is None:
         return shapes
     out = []
@@ -36,53 +36,65 @@ def cull_shapes(shapes: list[Shape], kind: str, cull) -> list[Shape]:
         if s.kind == "point":
             if cull.contains(Point(*s.rings[0][0])):
                 out.append(s)
-        elif kind == "footprint":
-            # must lie fully inside the slab (small tolerance for shared edges)
-            poly = Polygon(s.rings[0], s.rings[1:])
-            if not poly.is_valid:
-                poly = poly.buffer(0)
-            if cull.buffer(0.3).contains(poly):
-                out.append(s)
-        else:
-            geom = (Polygon(s.rings[0], s.rings[1:]) if s.kind == "polygon" else LineString(s.rings[0]))
-            if not geom.is_valid:
-                geom = geom.buffer(0)
-            clipped = geom.intersection(cull)
-            for i, g in enumerate(getattr(clipped, "geoms", [clipped])):
-                if g.is_empty or g.geom_type not in ("Polygon", "LineString"):
+            continue
+        geom = (Polygon(s.rings[0], s.rings[1:]) if s.kind == "polygon" else LineString(s.rings[0]))
+        if not geom.is_valid:
+            geom = geom.buffer(0)
+        clipped = geom.intersection(cull)
+        for i, g in enumerate(getattr(clipped, "geoms", [clipped])):
+            if g.is_empty or g.geom_type not in ("Polygon", "LineString"):
+                continue
+            if g.geom_type == "Polygon":
+                rings = [list(g.exterior.coords)[:-1]] + [list(r.coords)[:-1] for r in g.interiors]
+                if g.area < 0.5:
                     continue
-                if g.geom_type == "Polygon":
-                    rings = [list(g.exterior.coords)[:-1]] + [list(r.coords)[:-1] for r in g.interiors]
-                    if g.area < 0.5:
-                        continue
-                else:
-                    rings = [list(g.coords)]
-                out.append(Shape(s.kind, rings, s.params, s.id + (f"#c{i}" if i else ""), s.asset))
+            else:
+                rings = [list(g.coords)]
+            out.append(Shape(s.kind, rings, s.params, s.id + (f"#c{i}" if i else ""), s.asset))
     return out
 
 
-def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
-    """Write param specs and the inner ninja file. Returns stats (counts per type)."""
-    doc = svgdoc.read_svg(svg_path)
+def _rel(f: str) -> str:
+    p = Path(f).resolve()
+    return str(p.relative_to(Path.cwd())) if p.is_relative_to(Path.cwd()) else str(p)
+
+
+def _variant_index(forced, names: list[str], default: int) -> int:
+    """`city:variant` override (a variant name or an index) or the randomly chosen one."""
+    if forced is None or forced == "":
+        return default
+    if str(forced) in names:
+        return names.index(str(forced))
+    if str(forced).isdigit() and int(forced) < len(names):
+        return int(forced)
+    print(f"warning: unknown variant {forced!r}, using {names[default]}")
+    return default
+
+
+def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None = None) -> dict:
+    """Write param specs and the inner ninja file. Returns stats (counts per type).
+
+    `scene_path` is the selection layer (scenes/<area>/scene.usda). Only *active* prims with a
+    `city:asset` are built; the boundary prim (or else the fetch bbox) is the slab / clip area."""
+    data = guide.read_scene(scene_path)
     types = registry.all_types()
-    seed = doc.seed
+    seed = data.seed
+    area = data.area
+    if out_ninja is None:
+        out_ninja = Path(f"build/{area}/scene.ninja")
     build = out_ninja.parent  # everything generated for this area lives next to scene.ninja
-
-    cull = unary_union([Polygon(r) for r in doc.cull]).buffer(0) if doc.cull else None
     by_type: dict[str, list[Shape]] = defaultdict(list)
-    for s in doc.shapes:
-        if s.asset in types:
-            by_type[s.asset].append(s)
-        else:
-            print(f"warning: unknown asset type {s.asset!r} for {s.id}, ignored")
+    for s in data.shapes:
+        by_type[s.asset].append(s)
 
-    if cull is not None:
-        biggest = max(getattr(cull, "geoms", [cull]), key=lambda g: g.area)
-        extent = [list(biggest.exterior.coords)[:-1]]
-    else:
-        pts = [p for s in doc.shapes if s.kind != "point" for p in s.rings[0]] or [(-100, -100), (100, 100)]
-        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-        extent = [[(min(xs), min(ys)), (max(xs), min(ys)), (max(xs), max(ys)), (min(xs), max(ys))]]
+    if data.boundary:
+        extent_ring = data.boundary
+    else:  # no /World/boundary: the fetched bbox
+        proj = Projection(*data.origin)
+        (x0, y0), (x1, y1) = proj.to_local(*data.bbox[:2]), proj.to_local(*data.bbox[2:])
+        extent_ring = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    cull = Polygon(extent_ring).buffer(0)
+    extent = [list(extent_ring)]
     ext_poly = Polygon(extent[0])
     x0, y0, x1, y1 = ext_poly.bounds
     center = [(x0 + x1) / 2, (y0 + y1) / 2]
@@ -96,7 +108,9 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
     if rect[0] > 1.6 * rect[1]:
         center = [rc.x, rc.y]
 
-    culled = {n: cull_shapes(by_type.get(n, []), t.kind, cull) for n, t in types.items()}
+    # selection (deactivation) already happened in the USD layer; aggregates are clipped here
+    culled = {n: (clip_aggregate(by_type.get(n, []), cull) if t.kind == "aggregate" else by_type.get(n, []))
+              for n, t in types.items()}
     # service roads inside parking lots are part of the parking surface: drop them
     parkings = unary_union([Polygon(g.rings[0], g.rings[1:]).buffer(0) for g in culled.get("ground", [])
                             if g.params.get("landuse") == "parking"] or [Polygon()])
@@ -117,6 +131,7 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
         deps = " ".join(registry.source_files(t))
         tdir = build / "assets" / name
         outs: list[str] = []
+        vnames = t.get_variant_names()
 
         def add_edge(rule, spec_path, key, nvar):
             usda = tdir / f"{key}.usda"
@@ -137,8 +152,8 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
             sp = build / "params" / name / f"{name}.json"
             write_json_if_changed(sp, spec)
             add_edge("asset", sp, name, t.variant_count)
-            layer_items[t.layer].append({"name": name, "asset": str(tdir / f"{name}.usda"),
-                                         "variant": "v0", "type": name})
+            layer_items[t.layer].append({"path": f"/World/{t.layer}/render", "asset": str(tdir / f"{name}.usda"),
+                                         "variant": vnames[0], "type": name})
         elif t.kind == "instanced":
             if not shapes:
                 continue
@@ -150,20 +165,24 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
             add_edge("library", sp, name, t.variant_count)
             for s in shapes:
                 rng = make_rng(seed, name, s.id)
-                p = t.randomize(s.params, rng)
-                x, y = s.rings[0][0]
-                item_name = slug(s.id)
+                sp_ = dict(s.params)
+                forced = sp_.pop("variant", None)
+                p = t.randomize(sp_, rng)
+                vi = rng.randrange(t.variant_count)
+                vi = _variant_index(forced, vnames, vi)
+                # the OSM prim already sits at the point (its Xform translate): `render` only
+                # carries the placement params
                 layer_items[t.layer].append({
-                    "name": item_name, "asset": str(tdir / f"{name}.usda"),
-                    "variant": f"v{rng.randrange(t.variant_count)}", "position": [_r(x), _r(y), 0],
-                    "angle": p.get("angle", 0.0), "scale": p.get("scale", 1.0),
-                    "instanceable": True, "type": name, "meta": {"id": s.id, "params": p}})
+                    "path": f"{s.prim}/render", "asset": str(tdir / f"{name}.usda"),
+                    "variant": vnames[vi], "angle": p.get("angle", 0.0), "scale": p.get("scale", 1.0),
+                    "instanceable": True, "type": name,
+                    "meta": {"id": s.id, "params": p, "variant_index": vi}})
         else:  # footprint
             used = set()
             batches: dict[int, list[tuple[str, str, int]]] = defaultdict(list)
             nbatch = max(1, math.ceil(len(shapes) / BATCH))
             for s in shapes:
-                key = slug(s.id)
+                key = slug(s.prim.rsplit("/", 1)[-1])
                 while key in used:
                     key += "_"
                 used.add(key)
@@ -175,7 +194,10 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
                 c = poly.centroid
                 rel_poly = translate(poly, -c.x, -c.y)
                 rng = make_rng(seed, name, s.id)
-                params = t.randomize(s.params, rng)
+                sp_ = dict(s.params)
+                forced = sp_.pop("variant", None)
+                params = t.randomize(sp_, rng)
+                vi = _variant_index(forced, vnames, rng.randrange(t.variant_count))
                 params["footprint"] = _rings([list(rel_poly.exterior.coords)[:-1]]
                                              + [list(r.coords)[:-1] for r in rel_poly.interiors])
                 spec = {"type": name, "key": key, "kind": t.kind, "seed": seed,
@@ -184,9 +206,9 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
                 write_json_if_changed(sp, spec)
                 batches[int(short_hash(key, 6), 16) % nbatch].append((str(sp), key, t.variant_count))
                 layer_items[t.layer].append({
-                    "name": key, "asset": str(tdir / f"{key}.usda"),
-                    "variant": f"v{rng.randrange(t.variant_count)}", "position": [_r(c.x), _r(c.y), 0],
-                    "type": name, "meta": {"id": s.id, "svg_params": s.params}})
+                    "path": f"{s.prim}/render", "asset": str(tdir / f"{key}.usda"),
+                    "variant": vnames[vi], "position": [_r(c.x), _r(c.y), 0],
+                    "type": name, "meta": {"id": s.id, "osm_params": s.params, "variant_index": vi}})
             # one ninja edge per batch: python + build123d start-up dominates small assets
             for i, members in sorted(batches.items()):
                 members.sort()
@@ -196,7 +218,8 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
                 outs.extend(bouts)
                 edges.append(f"build {' '.join(bouts)}: batch {' '.join(m[0] for m in members)} | {deps}\n"
                              f"  outdir = {tdir}\n")
-        phonies[name] = outs
+        if outs:  # an empty phony would be dirty forever
+            phonies[name] = outs
 
     # layers + scene
     core = " ".join(registry.core_files())
@@ -213,19 +236,28 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
     civic = [p.centroid for p in ([q for q in civic_polys if q.area < 4000][:1] if len(civic_polys) > 4 else civic_polys)]
     focus = [_r(sum(p.x for p in civic) / len(civic)), _r(sum(p.y for p in civic) / len(civic))] if civic else center
     sj = build / "params" / "scene.json"
-    write_json_if_changed(sj, {"area": doc.area, "seed": seed, "center": [_r(v) for v in center],
-                               "radius": _r(radius), "rect": rect, "focus": focus, "layers": list(layer_items), "svg": str(svg_path)})
+    write_json_if_changed(sj, {"area": area, "seed": seed, "center": [_r(v) for v in center],
+                               "radius": _r(radius), "rect": rect, "focus": focus, "layers": list(layer_items),
+                               "selection": str(scene_path)})
     scene = build / "scene" / "scene.usda"
     asset_deps = " ".join(f"assets_{n}" for n in phonies)
-    edges.append(f"build {scene}: scene {sj} {' '.join(layer_files)} | {core}\n")
+    # the scene and its renders also depend on the selection layer and the OSM layer files
+    src = " ".join(_rel(f) for f in data.layer_files)
+    edges.append(f"build {scene}: scene {sj} {' '.join(layer_files)} | {core} {src}\n")
     for n, outs in phonies.items():
         edges.append(f"build assets_{n}: phony {' '.join(outs)}\n")
     all_targets = [str(scene)]
     for cam, png in (("iso", "scene"), ("top", "scene_top"), ("close", "scene_close")):
         out = build / "renders" / f"{png}.png"
-        edges.append(f"build {out}: render {scene} | {asset_deps}\n  camera = /World/cameras/{cam}\n"
+        edges.append(f"build {out}: render {scene} | {asset_deps} {src}\n  camera = /World/cameras/{cam}\n"
                      f"  width = 1600\n")
         all_targets.append(str(out))
+    # the selection layer seen from above with the flat guides on (review the selection as an image)
+    selview = build / "selection" / "view.usda"
+    edges.append(f"build {selview}: selview {sj} | {core} {src}\n")
+    sel_png = build / "renders" / "selection.png"
+    edges.append(f"build {sel_png}: render_guides {selview}\n  camera = /World/cameras/top\n  width = 1600\n")
+    all_targets.append(str(sel_png))
     stats = build / "stats.txt"
     edges.append(f"build {stats}: stats {scene} | {asset_deps}\n")
     all_targets.append(str(stats))
@@ -266,6 +298,13 @@ rule render
   command = {CMD} render $in -o $out --camera $camera -w $width
   description = RENDER $out
   pool = gpu
+rule selview
+  command = {CMD} selection-view $in -o $out
+  description = SELECTION VIEW $out
+rule render_guides
+  command = {CMD} render $in -o $out --camera $camera -w $width --guides
+  description = RENDER (guides) $out
+  pool = gpu
 rule stats
   command = {CMD} stats $in > $out
   description = STATS $out
@@ -277,5 +316,5 @@ rule stats
         pkg = Path(__file__).parent
         files = sorted(str(p.relative_to(Path.cwd())) if p.is_relative_to(Path.cwd()) else str(p)
                        for p in pkg.rglob("*.py"))
-        write_if_changed(depfile, f"{out_ninja}: {svg_path} " + " ".join(files) + "\n")
+        write_if_changed(depfile, f"{out_ninja}: " + " ".join(_rel(f) for f in data.layer_files) + " " + " ".join(files) + "\n")
     return counts

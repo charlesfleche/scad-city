@@ -46,59 +46,74 @@ def assets_describe(name):
     click.echo(registry.get(name).describe())
 
 
-# ---- OSM -> SVG ----------------------------------------------------------------------
+# ---- OSM -> osm.usda, selection ------------------------------------------------------
 @main.command()
-@click.option("--bbox", required=True, help="south,west,north,east")
-@click.option("--area", default="area", show_default=True, help="Area name (cache file name)")
-@click.option("-o", "--output", default=None, help="Default: build/osm/<area>.json")
-@click.option("--force", is_flag=True, help="Ignore the cache")
-def fetch(bbox, area, output, force):
-    """Download OSM data (Overpass) for all registered asset types."""
+@click.option("--bbox", default=None, help="south,west,north,east (not needed with --offline)")
+@click.option("--area", required=True, help="Area name: scenes/<area>/osm.usda, build/osm/<area>.json")
+@click.option("-o", "--output", default=None, help="Overpass cache. Default: build/osm/<area>.json")
+@click.option("--force", is_flag=True, help="Ignore the Overpass cache")
+@click.option("--offline", is_flag=True, help="Rebuild osm.usda from the cache, no network")
+@click.option("--format", "fmt", type=click.Choice(["auto", "usda", "usdc"]), default="auto", show_default=True,
+              help="osm layer format (auto: binary usdc above 20 MB)")
+@click.option("--seed", default=None, type=int, help="Seed of generated elements and randomization (kept if omitted)")
+def fetch(bbox, area, output, force, offline, fmt, seed):
+    """Download OSM data (Overpass, cached) and write scenes/<area>/osm.usda (flat proxies).
+
+    Re-running only rewrites osm.usda; your selection layer scenes/<area>/scene.usda is untouched.
+    """
     from . import osm, registry
+    from .fetchbuild import build_osm_layer
 
-    box = tuple(float(v) for v in bbox.split(","))
-    statements = []
-    for t in registry.all_types().values():
-        statements += [s for s in t.overpass() if s not in statements]
-    out = output or f"build/osm/{area}.json"
-    data = osm.fetch(box, statements, out, force)
-    click.echo(f"{len(data['elements'])} OSM elements -> {out}")
-
-
-@main.command()
-@click.option("--osm", "osm_file", default=None, help="Default: build/osm/<area>.json")
-@click.option("--area", default="area", show_default=True)
-@click.option("-o", "--output", default=None, help="Default: scenes/<area>/scene.svg")
-@click.option("--cull", default=None, help='Cull polygon "lat,lon lat,lon ..." (else keep existing)')
-@click.option("--seed", default=0, show_default=True, type=int)
-def svg(osm_file, area, output, cull, seed):
-    """Build the editable scene SVG from fetched OSM data."""
-    from .svgbuild import build_svg
-
-    data = json.loads(Path(osm_file or f"build/osm/{area}.json").read_text())
-    out = Path(output or f"scenes/{area}/scene.svg")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    counts = build_svg(data, out, cull, seed, area)
+    cache = Path(output or f"build/osm/{area}.json")
+    if offline:
+        if not cache.exists():
+            raise click.ClickException(f"--offline: no cache file {cache}")
+        data = json.loads(cache.read_text())
+    else:
+        if not bbox:
+            raise click.UsageError("--bbox S,W,N,E is required (unless --offline)")
+        box = tuple(float(v) for v in bbox.split(","))
+        statements = []
+        for t in registry.all_types().values():
+            statements += [s for s in t.overpass() if s not in statements]
+        data = osm.fetch(box, statements, cache, force)
+        click.echo(f"{len(data['elements'])} OSM elements -> {cache}")
+    out, counts = build_osm_layer(data, Path("scenes") / area, area, seed, sys.argv[1:], fmt)
     click.echo(f"{out}: " + ", ".join(f"{n}={c}" for n, c in counts.items() if c))
 
 
-# ---- SVG -> ninja --------------------------------------------------------------------
 @main.command()
-@click.argument("svg_file", type=click.Path(exists=True))
+@click.option("--area", default=None, help="Area name: edits scenes/<area>/scene.usda")
+@click.option("--scene", "scene_file", default=None, type=click.Path(), help="Selection layer (instead of --area)")
+@click.option("--keep-polygon", default=None, help='"lat,lon lat,lon ...": deactivate everything outside')
+@click.option("--deactivate", "deactivate", multiple=True, help="Prim path, name (way_123) or OSM id (way/123)")
+@click.option("--activate", "activate", multiple=True, help="Re-activate prims (undo --deactivate / the polygon)")
+@click.option("--set", "set_", nargs=2, multiple=True, metavar="PRIM PARAM=VALUE",
+              help="Override a param: --set way_123 height=30")
+def select(area, scene_file, keep_polygon, deactivate, activate, set_):
+    """Edit the selection layer scenes/<area>/scene.usda (sublayers osm.usda) non-destructively."""
+    from . import select as sel
+
+    if bool(area) == bool(scene_file):
+        raise click.UsageError("give --area NAME or --scene FILE")
+    path = Path(scene_file) if scene_file else Path("scenes") / area / "scene.usda"
+    try:
+        for line in sel.run(path, keep_polygon, deactivate, activate, set_):
+            click.echo(line)
+    except (ValueError, KeyError) as e:
+        raise click.ClickException(str(e.args[0] if e.args else e))
+
+
+# ---- selection layer -> ninja ----------------------------------------------------------
+@main.command()
+@click.argument("scene_file", type=click.Path(exists=True))
 @click.option("-o", "--output", default=None, help="Default: build/<area>/scene.ninja (all generated files go next to it)")
-@click.option("--depfile", default=None, help="Write a ninja depfile (svg + python sources)")
-def plan(svg_file, output, depfile):
-    """Cull + randomize the SVG, write param files and the inner ninja build."""
+@click.option("--depfile", default=None, help="Write a ninja depfile (python sources)")
+def plan(scene_file, output, depfile):
+    """Compose the selection layer, randomize params, write param files and the inner ninja build."""
     from .plan import plan as run_plan
 
-    if output is None:
-        from . import svgdoc
-
-        area = svgdoc.read_svg(Path(svg_file)).area
-        if not area or area == "area":
-            area = Path(svg_file).resolve().parent.name
-        output = f"build/{area}/scene.ninja"
-    counts = run_plan(Path(svg_file), Path(output), Path(depfile) if depfile else None)
+    counts = run_plan(Path(scene_file), Path(output) if output else None, Path(depfile) if depfile else None)
     click.echo("planned: " + ", ".join(f"{n}={c}" for n, c in counts.items() if c))
 
 
@@ -162,8 +177,21 @@ def scene(scene_json, layers, output):
     from .assetgen import argv
 
     m = json.loads(Path(scene_json).read_text())
-    usdio.write_scene(output, list(layers), m["center"], m["radius"] * 0.5,
+    usdio.write_scene(output, list(layers), m["selection"], m["center"], m["radius"] * 0.5,
                       {"command": argv(), "area": m["area"], "seed": m["seed"]}, focus=m.get("focus"), rect=m.get("rect"))
+
+
+@main.command("selection-view")
+@click.argument("scene_json", type=click.Path(exists=True))
+@click.option("-o", "--output", required=True)
+def selection_view(scene_json, output):
+    """A stage over the selection layer (cameras, lights) to render it with `render --guides`."""
+    from . import usdio
+    from .assetgen import argv
+
+    m = json.loads(Path(scene_json).read_text())
+    usdio.write_scene(output, [], m["selection"], m["center"], m["radius"] * 0.5,
+                      {"command": argv(), "area": m["area"], "kind": "selection-view"}, focus=m.get("focus"), rect=m.get("rect"))
 
 
 @main.command()
@@ -204,11 +232,12 @@ def sheet(type_name, n, seed, param, output, png, update):
 @click.option("-o", "--output", required=True)
 @click.option("--camera", default="/World/cameras/iso", show_default=True)
 @click.option("-w", "--width", default=1280, show_default=True)
-def render(stage, output, camera, width):
+@click.option("--guides", is_flag=True, help="Show guide prims (the flat OSM shapes of a selection layer)")
+def render(stage, output, camera, width, guides):
     """Render a stage to PNG with usdrecord (Storm)."""
     from .render import render as do_render
 
-    if do_render(stage, output, camera, width):
+    if do_render(stage, output, camera, width, guides):
         click.echo(output)
 
 

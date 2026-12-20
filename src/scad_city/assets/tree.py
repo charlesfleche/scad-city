@@ -19,18 +19,19 @@ class Tree(AssetType):
     layer = "vegetation"
     kind = "instanced"
     geometry = "point"
+    variant_names = ["round", "round_large", "round_small", "columnar", "conifer", "autumn_maple", "light_round", "conifer_tall"]
     variant_count = 8
-    svg_color = "#2f9e44"
-    svg_radius = 3.0
+    guide_color = "#2f9e44"
+    guide_radius = 3.0
     tolerance = 0.9
     angular = 1.7
     params = [
         Param("height", float, 8.5, "Total tree height (m)", range=(7.0, 11.0)),
         Param("shape", str, "round", "Canopy shape", choices=["round", "round", "cone"]),
         Param("angle", float, 0.0, "Rotation around Z (deg), placement only", range=(0, 360),
-              from_svg=True, placement=True),
+              from_osm=True, placement=True),
         Param("scale", float, 1.0, "Uniform scale, placement only (stylized 1.3x exaggeration)", range=(1.1, 1.55),
-              from_svg=True, placement=True),
+              from_osm=True, placement=True),
     ]
 
     def overpass(self):

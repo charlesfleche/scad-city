@@ -19,8 +19,9 @@ class Railway(AssetType):
     layer = "railway"
     kind = "aggregate"
     geometry = "line"
+    variant_names = ["default"]
     variant_count = 1
-    svg_color = "#3a3a42"
+    guide_color = "#3a3a42"
     params: list = []
 
     def overpass(self):
@@ -29,7 +30,7 @@ class Railway(AssetType):
     def match(self, tags):
         return tags.get("railway") in ("rail", "light_rail", "tram", "siding", "spur")
 
-    def svg_params(self, tags):
+    def osm_params(self, tags):
         return {"width": 4.0}
 
     def build_aggregate(self, shapes, params, variant, rng, extent, water):

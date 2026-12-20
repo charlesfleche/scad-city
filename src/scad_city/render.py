@@ -38,8 +38,9 @@ def _clean_env(root: Path | None) -> dict:
     return env
 
 
-def render(stage: str, out: str, camera: str = "/World/cameras/iso", width: int = 1280) -> bool:
-    """Render `stage` to a PNG. Returns False (with a warning) if usdrecord is unavailable."""
+def render(stage: str, out: str, camera: str = "/World/cameras/iso", width: int = 1280,
+           guides: bool = False) -> bool:
+    """Render `stage` to a PNG (`guides`: also show the flat OSM guides, purpose `guide`). Returns False (with a warning) if usdrecord is unavailable."""
     root = find_usd_root()
     env = _clean_env(root)
     exe = str(root / "bin" / "usdrecord") if root else shutil.which("usdrecord", path=env["PATH"])
@@ -48,7 +49,9 @@ def render(stage: str, out: str, camera: str = "/World/cameras/iso", width: int 
         return False
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     # run through the script shebang: the python picked by PATH may be a uv tool env
-    cmd = [exe, "--disableCameraLight", "--camera", camera, "-w", str(width), stage, out]
+    # purposes: `default` is always rendered; the OSM shapes are `guide` and hidden unless asked for
+    cmd = [exe, "--disableCameraLight", *(["--purposes", "guide"] if guides else []),
+           "--camera", camera, "-w", str(width), stage, out]
     r = subprocess.run(cmd, env=env, capture_output=True, text=True)
     if r.returncode != 0 or not Path(out).exists():
         print(r.stdout[-2000:], r.stderr[-2000:], file=sys.stderr)

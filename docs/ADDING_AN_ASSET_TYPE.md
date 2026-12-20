@@ -2,8 +2,8 @@
 
 An *asset type* turns some OSM elements into 3D geometry: trees, lamps, churches, mailboxes...
 It is one Python class. You describe (1) what to ask OpenStreetMap for, (2) which parameters
-the SVG may carry, (3) how to randomize the rest, and (4) how to build the mesh. The rest of
-the pipeline (SVG layer, culling, planning, ninja edges, variants, USD layers, contact sheet)
+OSM may set (`city:<param>` attributes of the prim in `osm.usda`), (3) how to randomize the rest, and (4) how to build the mesh. The rest of
+the pipeline (guide prim in osm.usda, selection, planning, ninja edges, variants, USD layers, contact sheet)
 comes for free. A complete, tiny example is in `examples/scad-city-mailbox/`.
 
 ## Anatomy
@@ -14,12 +14,14 @@ from scad_city.mesh import box, cylinder
 from scad_city.palette import hex_color
 
 class PostBox(AssetType):
-    name = "post_box"            # unique; used in SVG (city:asset), file names, CLI
-    layer = "street_furniture"   # scene/SVG layer; types may share a layer
+    name = "post_box"            # unique; used in USD (city:asset), file names, CLI
+    layer = "street_furniture"   # scene layer (/World/<layer>); types may share a layer
     kind = "instanced"           # "footprint" | "instanced" | "aggregate"
     geometry = "point"           # OSM geometry wanted: "point" | "line" | "polygon"
     variant_count = 3            # variants exposed in the USD `variant` variant set
-    svg_color = "#c8102e"        # how it looks in the SVG (humans only)
+    guide_color = "#c8102e"      # displayColor of its flat guide in osm.usda (humans only)
+    guide_radius = 1.0           # point guides are a disc of this radius (m)
+    variant_names = ["crimson_cabinet", "red_cabinet", "orange_drum"]  # one readable name per variant
     params = [Param("height", float, 1.35, "Box height (m)", range=(1.2, 1.5)), ...]
 
     def overpass(self):  return ['node["amenity"="post_box"]']
@@ -31,17 +33,18 @@ class PostBox(AssetType):
 |---|---|
 | `overpass()` | Overpass QL statements, **without** bbox or `;`. `scad-city fetch` unions the statements of every registered type, so a new type is fetched automatically. |
 | `match(tags)` | Does an OSM element with these tags belong to this type? Types are tried in registry order and the **first match wins**: put specific types before generic ones (a church before a generic building). |
-| `svg_params(tags)` | Optional. Params the SVG should record, read from OSM tags (e.g. `{"height": 12.0}` from `height=*` / `building:levels`). Only put what OSM actually knows here. |
-| `to_svg(el, osm, proj)` | Turns the element into `Shape`s (kind, rings in local meters, params, OSM id). The base class does this from `geometry` + `svg_params()`; override for special cases (e.g. one shape per way segment). |
-| `generate(shapes_by_asset, seed)` | Optional. Invent extra shapes from the other layers (the built-in lamps are spaced along roads, trees scattered in parks). |
-| `randomize(svg_params, rng)` | Full parameter set. The default keeps SVG values and draws the others from each `Param` (`choices`, else `range`, else `default`). Override for dependent params. |
+| `osm_params(tags)` | Optional. Params recorded on the prim (`city:<name>`, typed like the `Param`), read from OSM tags (e.g. `{"height": 12.0}` from `height=*` / `building:levels`). Only put what OSM actually knows here. |
+| `to_guide(el, osm, proj)` | Turns the element into `Shape`s (kind, rings in local meters, params, OSM id), each written as one guide prim. The base class does this from `geometry` + `osm_params()`; override for special cases (e.g. one shape per way segment). |
+| `generate(shapes_by_asset, seed)` | Optional, called by `fetch`. Invent extra shapes from the other types (the built-in lamps are spaced along roads, trees scattered in parks). They are written to `osm.usda` as `gen_<asset>_<hash>` prims (hash of `Shape.id`: keep ids stable and deterministic), so they can be deselected like OSM elements. |
+| `variant_names` | One readable, identifier-like name per variant (`["round", "conifer_tall"]`): the USD variant set, contact-sheet labels and `select --set PRIM variant=NAME` use them. Missing/invalid -> `variant_0...`. |
+| `randomize(osm_params, rng)` | Full parameter set. The default keeps the OSM / override values and draws the others from each `Param` (`choices`, else `range`, else `default`). Override for dependent params. |
 | `build(params, variant, rng)` | **footprint / instanced**: returns `Part(build123d_shape, rgb)` centred on the origin, z up, ground at z=0. For footprint types `params["footprint"]` holds the ground rings (centred on their centroid). |
 | `build_aggregate(shapes, params, variant, rng, extent, water)` + `sample(rng)` | **aggregate** types (road, ground...): one mesh from all shapes of the layer. `sample()` supplies fake shapes for contact sheets. |
 
-`Param(name, type, default, help, choices=None, range=None, from_svg=False, placement=False)`:
+`Param(name, type, default, help, choices=None, range=None, from_osm=False, placement=False)`:
 
-- `from_svg=True` marks params that the SVG is allowed to set. Anything else is decided at
-  plan time by randomization.
+- `from_osm=True` marks params that OSM (or you, in the selection layer: `city:<name>`) may set. Anything else is decided at
+  plan time by randomization. (`from_svg` is the old spelling and still works.)
 - `placement=True` marks per-instance placement params (`angle` in degrees, `scale`): the scene
   layer applies them as a transform on the instance prim, not inside the shared geometry.
 - `range` is `(min, max)`, used by `random()`; `choices` wins over `range`.
@@ -54,21 +57,36 @@ class PostBox(AssetType):
   footprint, so switching never moves the walls.
 - **aggregate**: the whole layer is one mesh (variants optional).
 
-## How the SVG carries params
+## How OSM and the selection layer carry params
 
-`scad-city svg` writes one Inkscape layer per scene layer. A shape looks like:
+`scad-city fetch` writes `scenes/<area>/osm.usda`. A point element looks like:
 
-```xml
-<circle id="post_box-node-123" cx="12.5" cy="-40" r="1" city:asset="post_box" city:id="node/123"
-        city:p-angle="90"/>
+```usda
+def Xform "node_123" (customData = {dictionary scad_city = {dictionary tags = {string amenity = "post_box"}}})
+{
+    custom token city:asset = "post_box"
+    custom string city:osmId = "node/123"
+    custom double city:angle = 90
+    double3 xformOp:translate = (12.5, 40, 0)
+    def Mesh "guide" { uniform token purpose = "guide" ... }     # flat disc
+}
 ```
 
-`city:asset` selects the type, `city:id` is the stable OSM id (random streams are seeded from
-it, so the same shape always gets the same look), and every `city:p-<name>` attribute is one
-param the SVG knows. Anything missing is randomized by `plan`. You can edit these attributes by
-hand, delete shapes, or draw new ones in Inkscape (a shape with `city:asset` and no `city:id`
-gets an id from a hash of its geometry). Keep the SVG small: put *only* what OSM knows (height,
-levels, kind), never random decisions.
+`city:asset` selects the type, `city:osmId` is the stable id (random streams are seeded from it,
+so the same element always gets the same look), and every `city:<name>` attribute is one param
+OSM knows. Anything missing is randomized by `plan`. Polygons carry `city:outline` (+ `city:holes`),
+lines `city:centerline`. Override or add params in the selection layer
+(`scad-city select --area A --set node_123 angle=45`, or `over "node_123" { custom double city:angle = 45 }`),
+deactivate elements with `active = false`, or draw new prims by hand. Keep the data small: put
+*only* what OSM knows (height, levels, kind), never random decisions. `city:variant = "name"` forces a variant.
+
+## Where generated geometry goes
+
+`plan` reads the active prims and writes, per scene layer, `build/<area>/scene/layers/<layer>.usda`
+authoring on the **same prim paths**: `<osm prim>/render` references the asset (instanced types:
+`instanceable`, `angle`/`scale` params as rotate/scale ops, variant selected by name; footprint types:
+translate to the footprint centroid). Aggregate types put one `/World/<layer>/render` under their layer
+(one aggregate type per layer). The guide stays purpose `guide` (hidden); `render` is purpose default.
 
 ## Iterating with contact sheets
 
@@ -104,8 +122,8 @@ post_box = "scad_city_mailbox.post_box:PostBox"
 
 and run scad-city with the package installed alongside it:
 `uv run --with ./examples/scad-city-mailbox scad-city assets list`. Plugin types are appended after
-the built-ins (so built-ins win ties) and are picked up by `fetch`, `svg`, `plan`, `sheet` and the
-ninja build alike. Re-run `fetch` + `svg` so the SVG contains the new shapes.
+the built-ins (so built-ins win ties) and are picked up by `fetch`, `plan`, `sheet` and the
+ninja build alike. Re-run `fetch --offline` (or without it, to download the new OSM queries) so osm.usda contains the new prims.
 
 ## Triangle budget tips
 
