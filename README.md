@@ -489,8 +489,9 @@ downscaled to 1200 px and palette-quantized.
 
 - **Shadows:** the scene has a shadow-casting sun, but `usdrecord` (Storm) does not render those shadows, so the PNGs
   are unshadowed.
-- **Corner buildings** get dressed windows and wrapping shopfronts on their second street side, but doors and outside
-  stairs stay on the main front. Industrial and civic buildings have one street front.
+- **Corner buildings** get dressed windows and wrapping shopfronts on their second street side, but residential doors and
+  outside stairs stay on the main front. Industrial buildings get a second doorway (a personnel door on sheds) and
+  churches a side door on the second street; their windows already ran round every wall.
 - **Party-wall faces:** walls shared by attached buildings are still modelled on both sides. They are hidden triangles that could be dropped to save budget.
 - **Service drops** go to the nearest building facade within 25 m of a pole, one per building: no drops across back
   lanes to the far row, and `select --deactivate <pole>` removes the pole's spans but not its service drops.

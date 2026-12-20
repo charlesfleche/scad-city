@@ -188,6 +188,8 @@ class IndustrialBuilding(BuildingBase):
             z_min = self.ph_h if self.cut_edge(e) else 0.0
             self.heritage_edge(b, e, st, h, floors, pitch, z_min=z_min)
         self.entrance(ctx, b)
+        if ctx.side is not None:  # corner lot: smaller doorway on the second street
+            self.entrance(ctx, b, ctx.side, 0.7)
         if self.ph is not None:
             for e in list_edges(self.ph):
                 mid = ((e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2)
@@ -252,8 +254,9 @@ class IndustrialBuilding(BuildingBase):
                     s = pw / 2 + bay * (i + 0.5)
                     b.box(o, t, n, s - ow / 2 - 0.1, s + ow / 2 + 0.1, 0.0, 0.18, z0 - 0.12, z0, stone)
 
-    def entrance(self, ctx, b):
-        e = ctx.front
+    def entrance(self, ctx, b, e=None, k=1.0):
+        """Stone-framed doorway; `k` scales the width (the corner-lot side door is narrower)."""
+        e = e or ctx.front
         if e.L < 12:
             return
         st = ctx.st
@@ -261,12 +264,13 @@ class IndustrialBuilding(BuildingBase):
         o = edge_point(e, s)
         t, n = e.t, e.n
         base = min(ctx.hf, 4.6)
-        b.box(o, t, n, -2.5, 2.5, -0.05, 0.6, 0, base + 1.4, shade(st.trim, 1.05))
-        b.box(o, t, n, -2.8, 2.8, -0.05, 0.8, base + 1.4, base + 1.9, st.trim)
-        b.quad(o, t, n, -1.5, 1.5, 0.62, 0.0, base - 0.4, hex_color("#2b2f3a"))
+        b.box(o, t, n, -2.5 * k, 2.5 * k, -0.05, 0.6, 0, base + 1.4, shade(st.trim, 1.05), skip=("back", "left", "right"))
+        b.box(o, t, n, -2.8 * k, 2.8 * k, -0.05, 0.8, base + 1.4, base + 1.9, st.trim, skip=("back",))
+        b.quad(o, t, n, -1.5 * k, 1.5 * k, 0.62, 0.0, base - 0.4, hex_color("#2b2f3a"))
         b.quad(o, t, n, -0.04, 0.04, 0.64, 0.0, base - 0.4, hex_color("#c9b16a"))
-        for k in range(3):  # steps
-            b.box(o, t, n, -2.2 - k * 0.2, 2.2 + k * 0.2, 0.6, 1.0 + 0.4 * (3 - k), 0, 0.2 * (k + 1), st.trim)
+        for j in range(3):  # steps
+            b.box(o, t, n, (-2.2 - j * 0.2) * k, (2.2 + j * 0.2) * k, 0.6, 1.0 + 0.4 * (3 - j), 0, 0.2 * (j + 1), st.trim,
+                  skip=("back", "left", "right"))
 
     # modern shed ------------------------------------------------------------------
     def shed_facade(self, ctx, b):
@@ -292,6 +296,11 @@ class IndustrialBuilding(BuildingBase):
                     b.quad(o, e.t, e.n, s - 1.5, s + 1.5, 0.32, 1.0, 3.8, dock)
                     b.box(o, e.t, e.n, s - 2.0, s + 2.0, -0.05, 1.6, 4.1, 4.3, hex_color("#5b6270"))
                     b.box(o, e.t, e.n, s - 1.8, s + 1.8, 0.3, 1.0, 0.0, 1.1, hex_color("#8f8d88"))
+            if e is ctx.side and e.L > 8:  # corner lot: personnel door with a canopy beside the docks
+                s = 1.8
+                b.box(o, e.t, e.n, s - 0.7, s + 0.7, -0.05, 0.12, 0.0, 2.4, st.frame)
+                b.quad(o, e.t, e.n, s - 0.55, s + 0.55, 0.13, 0.0, 2.2, dock)
+                b.box(o, e.t, e.n, s - 1.1, s + 1.1, -0.05, 1.0, 2.5, 2.65, hex_color("#5b6270"), skip=("back",))
             if e.L > 6 and h > 6:  # ribbon window band
                 b.quad(o, e.t, e.n, 1.0, e.L - 1.0, 0.03, h - 2.3, h - 1.0, st.glass)
 
@@ -312,12 +321,13 @@ class IndustrialBuilding(BuildingBase):
             o = edge_point(e, e.L / 2)
             for fl in range(1, ctx.floors):
                 b.box(o, e.t, e.n, -e.L / 2, e.L / 2, -0.05, 0.14, fl * hf - 0.2, fl * hf + 0.15, st.trim)
-        if ctx.front.L > 8:
-            e = ctx.front
+        for e, w in ((ctx.front, 1.7), (ctx.side, 1.2)):
+            if e is None or e.L <= 8:
+                continue
             s = e.L / 2 if ctx.variant != 1 else e.L * 0.3
             o = edge_point(e, s)
-            b.box(o, e.t, e.n, -1.7, 1.7, -0.1, 0.3, 0.7, 4.0, st.trim)
-            b.quad(o, e.t, e.n, -1.4, 1.4, 0.32, 0.7, 3.8, hex_color("#4a4f5a"))
+            b.box(o, e.t, e.n, -w, w, -0.1, 0.3, 0.7, 4.0, st.trim, skip=("back", "left", "right"))
+            b.quad(o, e.t, e.n, -w * 0.82, w * 0.82, 0.32, 0.7, 3.8, hex_color("#4a4f5a"))
 
     # ------------------------------------------------------------------ roof
     def roof(self, ctx, parts, b):

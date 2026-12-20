@@ -110,18 +110,38 @@ class CivicBuilding(BuildingBase):
             n = max(1, int((e.L - 2.0) / 4.4))
             pitch = (e.L - 2.0) / n
             o = edge_point(e, 0)
+            door_s = e.L / 2 if (e is ctx.side and e.L >= 8) else None  # corner lot: side door mid-wall
+            if door_s is not None:
+                self.side_door(b, o, e.t, e.n, door_s, st, cfg["arch"])
             for i in range(n):
                 s = 1.0 + pitch * (i + 0.5)
+                if door_s is not None and abs(s - door_s) < 2.4:
+                    continue
                 self.lancet(b, o, e.t, e.n, s, 2.3 if h > 8 else 1.2, ww, wh, st, cfg["arch"])
             if cfg["buttress"] and h > 8:
                 for i in range(n + 1):
                     s = 1.0 + pitch * i
+                    if door_s is not None and abs(s - door_s) < 1.6:
+                        continue
                     b.prism(o, e.n, e.t, [(-0.15, 0), (0.95, 0), (0.95, h * 0.55), (0.3, h * 0.92), (-0.15, h * 0.92)],
                             s - 0.35, s + 0.35, st.trim)
             b.box(o, e.t, e.n, 0, e.L, -0.05, 0.3, h - 0.55, h, st.cornice)
         if f is None:
             return
         self.front_face(ctx, b, f)
+
+    def side_door(self, b, o_edge, t, n, s, st, kind):
+        """Arched side entrance with a stone surround and two steps (churches on a corner lot)."""
+        o = (o_edge[0] + t[0] * s, o_edge[1] + t[1] * s)
+        R = 1.0
+        b.box(o, t, n, -R - 0.3, R + 0.3, -0.05, 0.3, 0, 2.9, st.trim, skip=("back", "left", "right"))
+        b.prism(o, t, n, self.arch_prof(R + 0.3, 2.9, kind), -0.05, 0.3, st.trim)
+        b.quad(o, t, n, -R, R, 0.32, 0.0, 2.6, st.door)
+        b.prism(o, t, n, self.arch_prof(R, 2.6, kind), 0.0, 0.33, shade(st.door, 0.85))
+        b.quad(o, t, n, -0.04, 0.04, 0.36, 0.0, 2.6, st.stone_dark)
+        for k in range(2):
+            b.box(o, t, n, -R - 0.6 - 0.15 * k, R + 0.6 + 0.15 * k, 0.3, 0.7 + 0.35 * (2 - k), 0, 0.17 * (k + 1), st.trim,
+                  skip=("back", "left", "right"))
 
     def arch_prof(self, R, zb, kind):
         if kind == "pointed":
