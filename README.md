@@ -1,270 +1,429 @@
 # scad-city
 
-Procedural 3D city blocks from OpenStreetMap, assembled as an OpenUSD scene
-(toy-diorama look, vertex colors only, Z-up, meters). Design notes: `docs/DESIGN.md`.
-Writing your own asset types: `docs/ADDING_AN_ASSET_TYPE.md`.
+A procedural toy-diorama city, built from OpenStreetMap and delivered as an [OpenUSD](https://openusd.org) scene.
 
-```
-scad-city download -> build/osm/<area>.json      (raw OSM data, everything in the bbox; not committed)
-                      build/osm/<area>.meta.json (bbox, time, endpoint, query, counts)
-scad-city analyze  -> report of the OSM objects no asset type handles yet (optional)
-scad-city import   -> scenes/<area>/osm.usda     (flat "guide" polygons of every OSM element; committed;
-                                                  downloads first if there is no cache)
-scad-city select  -> scenes/<area>/scene.usda    (selection layer: sublayers osm.usda, deactivates what
-                                                  you do not want, overrides params; committed)
-uvx ninja         -> build/psc/scene/scene.usda  (+ contact sheets and renders)
+![A residential street of Pointe-Saint-Charles: brick triplexes with outside staircases, trees, cars, people, poles and wires](docs/images/hero-street.png)
+
+*Rue in the north of Pointe-Saint-Charles, Montreal, rendered from the generated USD scene with `usdrecord` (Storm).
+Everything in this picture comes from OpenStreetMap tags plus seeded procedural generators: no hand-modelled assets,
+no textures, vertex colors only.*
+
+## What this is
+
+`scad-city` downloads the OpenStreetMap data of a bounding box and turns it into a small 3D city: chunky buildings
+with windows, cornices and outside staircases, scalloped trees, roads with zebra crossings, utility poles with sagging
+wires, parked cars, pedestrians, cats. The target look is a toy diorama, **inspired by** the diorama style of the
+game *The Legend of Zelda: Echoes of Wisdom* (see [`docs/MOODBOARD.md`](docs/MOODBOARD.md)). No game assets are used.
+
+The test area is the north of Pointe-Saint-Charles, a Montreal neighbourhood between the Lachine Canal and the CN
+railway: row-house streets, a church, the Nordelec building, big industrial sheds, a canal.
+
+![The test block seen from the south-east: the canal, the Nordelec building, residential streets, industrial sheds](docs/images/psc-overview.png)
+
+## Why it is interesting
+
+- **The scene is edited, not regenerated blindly.** The OSM import is one USD layer, your choices are another
+  (a *selection layer*), and the geometry is built from the two. Deactivate a building, change its height, add a
+  hand-made prim: one line of USD, and only what changed is rebuilt.
+- **Live variants.** Every asset carries a USD variant set with named variants (`conifer_tall`, `taxi`, `red_arched`...).
+  Switch one in `usdview` and the geometry changes immediately.
+- **Self-describing files.** Generated layers store the command and parameters that made them, so a file can rebuild
+  itself (`scad-city regen`).
+- **Incremental builds** through a [ninja](https://ninja-build.org) graph generated per scene: one node per asset.
+- **Extensible.** An asset type is one Python class; external packages add types through an entry point.
+- **Scales.** The same pipeline builds the 3-block test area and the whole neighbourhood (about 3,500 houses, 9,000
+  trees).
+
+![The whole of north Pointe-Saint-Charles, canal to railway, seen from above](docs/images/psc-full-top.png)
+
+## Gallery
+
+| | |
+|---|---|
+| ![A park with a playground, brick buildings, a street with poles, wires and cars](docs/images/psc-park-church.png) | ![A residential street, close view, with crosswalks, lamps and trees](docs/images/psc-street.png) |
+| Park, playground, brick buildings, utility poles and wires. | Triplexes with balconies and stairs, street lamps, crossings, a stop sign. |
+
+Contact sheets (`scad-city sheet TYPE`) show random draws of one asset type side by side, used to design each type:
+
+| | |
+|---|---|
+| ![Residential buildings](docs/images/sheet-residential.png) | ![Churches and civic buildings](docs/images/sheet-civic.png) |
+| `building_residential` | `building_civic`: church variants |
+| ![Trees](docs/images/sheet-trees.png) | ![Post boxes](docs/images/sheet-post-boxes.png) |
+| `tree`: round, birch, conifer, autumn maple | `post_box`: street furniture, three named variants |
+| ![Cats](docs/images/sheet-cats.png) | |
+| `cat`: six named poses and colors | |
+
+The scene also has an animated sun that follows the real solar path of the area. Eight frames between sunrise and
+sunset on the summer solstice:
+
+![Eight frames of the scene from 05:05 (pink dawn) to 20:46 (orange sunset)](docs/images/psc-sun-strip.png)
+
+## How it works
+
+```mermaid
+flowchart TD
+    A["download<br/>Overpass bbox -> build/osm/AREA.json"] --> B["import<br/>scenes/AREA/osm.usd[ac]<br/>one prim per OSM element, flat guide polygons,<br/>plus generated trees, poles, cars, people..."]
+    B --> C["select<br/>scenes/AREA/scene.usda (selection layer)<br/>deactivate / override params / add prims / keep-polygon"]
+    C --> D["plan<br/>compose layers, randomize params,<br/>write params/**.json + build/AREA/scene.ninja"]
+    D --> E["build123d assets<br/>one parametric model per footprint,<br/>one shared library per instanced type"]
+    E --> F["tessellate<br/>.vN.usdc payload per variant<br/>+ interface .usda with the variant set"]
+    F --> G["layers per asset type<br/>ground, roads, residential, vehicles ...<br/>(overs adding &lt;prim&gt;/render)"]
+    G --> H["scene<br/>sublayer stack + cameras + lights"]
+    H --> I["usdrecord<br/>renders, contact sheets,<br/>sun animation"]
+    C -. "hand edits in a text editor<br/>or usdview" .-> C
 ```
 
-No 3D asset is committed: everything under `build/` is generated. The *source of truth* is the
-selection layer `scenes/<area>/scene.usda`; the build only reads it.
+1. **download** caches all raw OSM data of a bounding box (Overpass). Nothing is downloaded twice.
+2. **import** writes the *OSM layer*: one prim per OSM element with its `city:` parameters and a flat, hidden `guide`
+   polygon so you can see the map in `usdview`. It also invents what OSM does not have (poles, parked cars, trees along
+   streets, backyards), with a fixed seed.
+3. **select** writes the *selection layer*, the committed source of truth: which prims are active, parameter
+   overrides, hand-added prims, and the boundary of the diorama.
+4. **plan** composes both layers, draws random parameters and writes a ninja file with one rule per asset.
+5. **build** runs [build123d](https://github.com/gumyr/build123d) to model each asset, tessellates every variant to a
+   `.usdc` payload, and writes one scene layer per asset type, then the scene root.
+6. **render** uses `usdrecord` for the PNGs, the contact sheets and the sun animation.
+
+No generated geometry is committed: everything under `build/` can be deleted and rebuilt.
+Details: [`docs/DESIGN.md`](docs/DESIGN.md).
+
+## The USD, concretely
+
+The snippets below are trimmed (`...`) from real generated files of the `psc` area.
+
+### 1. The OSM layer: every element is a prim with a guide
+
+`scenes/psc/osm.usdc` (binary above 20 MB, `osm.usda` for small areas), produced by `import` and never edited by hand.
+The Nordelec building as imported, before any selection:
+
+```usda
+over "World" {
+    over "industrial" {
+        def Xform "rel_5182708" (
+            customData = { dictionary scad_city = { dictionary tags = {
+                string building = "office"
+                string "building:levels" = "4"
+                string name = "Le Nordelec"
+                string "name:en" = "Northern Electric Building"
+            } } }
+        )
+        {
+            custom token city:asset = "building_industrial"      # which generator builds it
+            custom string city:osmId = "relation/5182708"
+            custom double city:height = 12.8                      # parameters OSM knows
+            custom int city:levels = 4
+            custom point3f[] city:outline = [(-20.675, -157.63, 0), (-125.279, -36.694, 0), ...]
+
+            def Mesh "guide" {                                    # flat polygon, hidden by default
+                point3f[] points = [(-20.675, -157.63, 0.16), ...]
+                uniform token purpose = "guide"
+                ...
+            }
+        }
+    }
+}
+```
+
+Coordinates are meters, Z-up, around the area origin. The OSM tags are kept in `customData`, so the data is never lost
+and the generators can be improved later. Turn on *Display > Display Purposes > Guide* in `usdview` to see the flat map.
+
+### 2. The selection layer: your decisions, non-destructive
+
+`scenes/psc/scene.usda` is the only layer you edit (by hand or with `scad-city select`). It sublayers the OSM layer
+and only adds opinions on top, so re-importing never loses your work.
+
+```usda
+#usda 1.0
+( subLayers = [ @./osm.usdc@ ]  defaultPrim = "World"  upAxis = "Z" ... )
+
+over "World" {
+    over "ground" {
+        over "way_47175212" ( active = false
+                              customData = { string selectedBy = "keep-polygon" } ) {}   # outside the polygon
+        ...
+    }
+    over "industrial" {
+        over "rel_5182708" {                       # Nordelec: OSM says 4 levels, the real building has 8
+            custom double city:height = 33.6
+            custom int city:levels = 8
+        }
+        def Xform "allez_up_silo_1" {              # not in OSM: hand-added
+            custom token city:asset = "silo"
+            custom double city:height = 38
+            custom point3f[] city:outline = [(108.665, 230.527, 0), ...]
+            ...
+        }
+        ...
+    }
+    def Xform "boundary" {                         # the diorama slab and the clip polygon of roads, water, rails
+        custom token city:asset = "boundary"
+        custom point3f[] city:outline = [(-335.221, -266.868, 0), (-335.221, 222.39, 0), ...]
+        ...
+    }
+}
+```
+
+`active = false` removes a prim and its generated geometry. The `selectedBy` tag tells `select --keep-polygon`
+which deactivations it owns, so manual choices survive a new polygon.
+
+### 3. The scene: a sublayer stack
+
+`build/psc/scene/scene.usda` is assembled by `scad-city scene`. Generated layers are strongest, the selection layer
+(and through it the OSM layer) is weakest:
+
+```usda
+#usda 1.0
+(
+    subLayers = [
+        @./layers/ground.usda@,
+        @./layers/water.usda@,
+        @./layers/roads.usda@,
+        ...
+        @./layers/residential.usda@,
+        @./layers/vegetation.usda@,
+        @./layers/vehicles.usda@,
+        @./layers/people.usda@,
+        @./layers/critters.usda@,
+        @../../../scenes/psc/scene.usda@
+    ]
+    upAxis = "Z"
+)
+def Xform "World" { def Scope "cameras" { ... } def "lights" { def DistantLight "sun" ... } ... }
+```
+
+One layer per asset type: mute `vehicles.usda` and the cars are gone, replace `roads.usda` and only roads change.
+
+### 4. An asset interface with a variant set
+
+`build/psc/assets/building_industrial/rel_5182708.usda` is the interface of one building. It holds no geometry, only
+a `variant` variant set whose variants payload the tessellated meshes, and the metadata to regenerate it:
+
+```usda
+def Xform "rel_5182708" (
+    customData = { dictionary scad_city = {
+        string type = "building_industrial"
+        string kind = "footprint"
+        dictionary params = { double height = 33.6  int levels = 8  string style = "auto" ... }
+        int seed = 0
+        string command = '["asset", "build/psc/params/building_industrial/rel_5182708.json", ...]'
+    } }
+    kind = "component"
+    variants = { string variant = "brick_mill_heritage" }
+    prepend variantSets = "variant"
+)
+{
+    variantSet "variant" = {
+        "brick_mill_heritage" {
+            def Xform "geo" (
+                customData = { dictionary scad_city = { int index = 0  int triangles = 17792 ... } }
+                prepend payload = @./rel_5182708.v0.usdc@
+            ) {}
+        }
+        "brick_warehouse_water_tank" { ... payload = @./rel_5182708.v3.usdc@ }
+        "modern_shed_loading_docks"  { ... payload = @./rel_5182708.v2.usdc@ }
+        "sawtooth_works"             { ... payload = @./rel_5182708.v1.usdc@ }   # listed alphabetically; payload index = variant index
+    }
+}
+```
+
+Payloads keep the scene light to open (unload what you do not look at). Variants of a building share the same
+ground footprint, so switching never moves the walls. Because the parameters are stored, `scad-city regen FILE` can
+rebuild the file without the ninja graph.
+
+### 5. A render prim: a reference plus a variant choice
+
+The scene layers add a `render` child under each OSM prim. For the Nordelec (in `build/psc/scene/layers/industrial.usda`)
+and for a tree from the shared, instanced library (`layers/vegetation.usda`):
+
+```usda
+over "rel_5182708" {
+    def Xform "render" (
+        add references = @../../assets/building_industrial/rel_5182708.usda@
+        variants = { string variant = "modern_shed_loading_docks" }     # choice made at plan time
+    ) {
+        double3 xformOp:translate = (-21.592, -52.874, 0)
+        ...
+    }
+}
+
+over "node_2401023344" {
+    def Xform "render" (
+        instanceable = true                                              # 6,000 trees share one prototype
+        add references = @../../assets/tree/tree.usda@
+        variants = { string variant = "round_large" }
+        customData = { dictionary scad_city = { dictionary params = { double angle = 157.53  double scale = 0.9 ... } } }
+    ) {
+        double xformOp:rotateZ = 157.53
+        float3 xformOp:scale = (0.9, 0.9, 0.9)
+        ...
+    }
+}
+```
+
+Instancing keeps the memory and triangle cost of trees, cars and street furniture flat. You can force a variant
+from the selection layer (`select --set node_10 variant=conifer_tall`), which becomes `city:variant` on the OSM prim.
+
+### 6. The sun: time samples on the lights
+
+`scad-city sun` writes `build/psc/scene/sun.usda`, an `over` on the scene's lights with one sample per frame
+(1,800 frames, 60 fps, real sunrise to sunset on 2026-06-21 at the area's latitude):
+
+```usda
+over "World" { over "lights" {
+    over "sun" {
+        color3f inputs:color.timeSamples = {
+            0:   (1, 0.4276327, 0),                  # sunrise: deep orange
+            900: (1, 0.9354948, 0.8786047),          # solar noon: warm white
+            1799: (1, 0.4276327, 0),                 # sunset
+            ...
+        }
+        float inputs:intensity.timeSamples = { 0: 0.96, ..., 900: 3.1572638, ... }
+        float3 xformOp:rotateXYZ.timeSamples = {
+            0:   (89.6, 0, 125.60445),               # low in the north-east
+            900: (22.047373, 0, -0.15706615),        # high in the south
+            1799: (89.6, 0, -125.60185),             # low in the north-west
+            ...
+        }
+    }
+    over "sky" { ... }                               # the dome light turns pink, blue-white, pink
+} }
+```
+
+`build/psc/scene/scene_animated.usda` is the root to open: it sublayers `sun.usda` over `scene.usda` and carries the
+time metadata. `scene.usda` is untouched, so the static scene still works.
 
 ## Quick start
 
-Requirements: [`uv`](https://docs.astral.sh/uv/). To render PNGs you also need a USD build
-with `usdrecord`: set `usd_root = "/path/to/OpenUSD"` in `.scad-city.local.toml` (git-ignored)
-or `SCAD_CITY_USD_ROOT`. Without it, rendering is skipped with a warning.
+Requirements: [`uv`](https://docs.astral.sh/uv/). `uvx ninja` runs ninja without installing it. To render PNGs you also
+need an OpenUSD build that has `usdrecord`: set `usd_root = "/path/to/OpenUSD"` in `.scad-city.local.toml`
+(git-ignored) or the `SCAD_CITY_USD_ROOT` environment variable. Without it rendering is skipped with a warning and
+everything else still builds. Python dependencies (`build123d`, `shapely`, `usd-core`...) are installed by `uv sync`.
 
 ```sh
-# 1. Download the OSM data (Overpass) of a bounding box (south,west,north,east) into build/osm/psc.json
-#    (cached: nothing is downloaded again unless --force), then build scenes/psc/osm.usda from it.
-uv run scad-city download --area psc --bbox 45.4812,-73.5695,45.4888,-73.5555
-uv run scad-city import --area psc      # (`import --bbox ...` alone also downloads when there is no cache)
+git clone https://github.com/charlesfleche/scad-city && cd scad-city
 
-# 2. Select what to build: everything outside the polygon is deactivated (written to scenes/psc/scene.usda)
-uv run scad-city select --area psc \
-  --keep-polygon "45.4826,-73.5668 45.4870,-73.5668 45.4878,-73.5600 45.4860,-73.5578 45.4826,-73.5590"
-
-# 3. Build everything (uv sync, plan, assets, layers, scene, contact sheets, renders)
+# The committed selection of the test block is in scenes/psc/. Build it:
 uvx ninja
 ```
 
-Outputs (test block, in `build/psc/`): `scene/scene.usda` (open it in usdview), `renders/scene.png`,
-`renders/scene_top.png`, `renders/scene_close.png`, `renders/scene_close_street.png` (a residential street
-with poles and wires), `renders/selection.png` (the selection layer seen from above with the flat guides on,
-framed on the boundary: selected prims in full color, deactivated ones faded grey), `sheets/<type>.{usda,png}`,
-`stats.txt`. The full area is `uvx ninja -f full.ninja` -> `build/psc-full/`.
+`uvx ninja` runs `uv sync`, `scad-city plan`, then one build step per asset, layer, contact sheet and render. Results,
+in `build/psc/`: `scene/scene.usda` (open it in `usdview`), `renders/scene.png`, `renders/scene_top.png`,
+`renders/scene_close.png`, `renders/scene_close_street.png`, `renders/sun_strip.png`, `renders/selection.png`,
+`sheets/<type>.png`, `stats.txt`. Run it again after any change: only what changed is rebuilt.
 
-### Selecting by hand (non-destructive)
+The raw OSM cache `build/osm/` is not committed. To use the committed scenes you need it only to re-import;
+`scad-city download` (below) fetches it again.
 
-Open `scenes/psc/scene.usda` in `usdview`: every OSM element is a flat polygon with purpose `guide`,
-which is hidden by default: enable **Display > Display Purposes > Guide** to see the flat map.
-(`scad-city render STAGE -o x.png --guides` renders guides too.) The final scene
-`build/psc/scene/scene.usda` shows the generated geometry; its guides are still there but hidden.
-Edit the selection with the CLI, which touches only the selection layer:
+The selection layer view: selected prims in full color, deactivated ones faded, the red outline is `/World/boundary`.
 
-```sh
-uv run scad-city select --area psc --deactivate way_47175603 --deactivate way/123   # prim name or OSM id (or a full prim path)
-uv run scad-city select --area psc --activate way_47175603             # undo; also overrides the polygon
-uv run scad-city select --area psc --set rel_5182708 levels=8 --set rel_5182708 height=33.6
-uv run scad-city select --area psc --set node_10 variant=conifer_tall  # pick a named variant
-uv run scad-city select --area psc --keep-polygon "lat,lon lat,lon ..."  # replaces the previous polygon only
-```
+![The selection layer seen from above: selected prims in color, the rest faded grey, a red boundary polygon](docs/images/psc-selection.png)
 
-or edit `scenes/psc/scene.usda` in a text editor (it is plain USD):
-
-```usda
-over "World" { over "residential" { over "way_123" ( active = false ) {} } }     # deselect
-over "World" { over "industrial" { over "rel_5182708" { custom int city:levels = 8 } } }   # override
-```
-
-or deactivate prims in usdview and save the edit target (the selection layer). Hand-added prims work
-too: an `Xform` with `custom token city:asset = "tree"` and a translate (points), or a `city:outline` /
-child `guide` mesh for polygons. Then `uvx ninja`: only what changed is rebuilt. `--keep-polygon`
-also writes `/World/boundary`, the polygon the diorama slab follows and the roads, ground, water and
-railway are clipped to. Re-running `import` only rewrites `osm.usda`; your selection layer stays.
-
-Tests (offline, a few seconds): `uv run pytest`.
-
-### Hand-added prims (example: the Allez Up silos)
-
-The Allez Up climbing silos are not in OpenStreetMap, so they live in the selection layer as hand-added
-prims (`scenes/psc/scene.usda`, `/World/industrial/allez_up_silo_1..4`): four touching 9 m silos, 38 m tall,
-against the canal-side wall of the gym (OSM way 54856753). A hand-added footprint is an `Xform` with
-`custom token city:asset = "silo"`, `city:height` and a `city:outline` ring (plus a flat `guide` mesh to see
-it); it has no `city:osmId`. `select --keep-polygon` never removes hand-added prims, and re-importing never
-touches them. `uv run python examples/add_allez_up_silos.py psc` (or `psc-full`) authors them.
-
-### Power lines and street furniture
-
-`import` generates (when OSM has none nearby) wooden **utility poles** every ~36 m along one side of streets and
-along back alleys (`utility_pole`: single_crossarm, double_crossarm, transformer, streetlight_arm) and the
-**wires** (`power_line`, one aggregate for the layer `utilities`): one prim per span, 4 sagging wires attached
-to the crossarm points of two consecutive poles of a run (`city:pole_a/pole_b` name the poles).
-`select --deactivate <pole>` deactivates its spans too, and `--keep-polygon` keeps a span only if both poles
-are inside. Street furniture (instanced, 3 named variants each): `post_box` (red_arched, red_cabinet,
-community_grey), `atm`, `fire_hydrant`, `waste_bin`, `bike_rack`, `bixi_station`, `bus_stop`, `stop_sign`;
-OSM nodes are used where they exist, else they are placed on sidewalk corners / along busy streets.
-
-### More OSM objects (props)
-
-Types found with `scad-city analyze`; every one has named variants (`scad-city assets describe TYPE`):
-
-| layer | types (variants) |
-|---|---|
-| roads | `traffic_signal` (pole_vertical, pole_double_head, mast_arm, pedestrian_pole; moved to the right-hand corner and facing the oncoming traffic from `traffic_signals:direction`), `speed_bump` (round_bump_yellow, long_hump, raised_table; scaled to the street width), `choker` (shrub_planter, flower_planter, bollard_pavers) |
-| barriers / steps | `barrier` (aggregate of `barrier=fence/hedge/wall/retaining_wall/jersey_barrier/guard_rail`; params `kind`, `style` = chain_link / wood / iron / brick / stone / concrete from `fence_type` / `wall`), `barrier_post` (bollard_steel, bollard_yellow, swing_gate, lift_gate, concrete_block, chain_posts, height_barrier), `steps` (aggregate of `highway=steps`, rises along the way direction unless `incline=down`) |
-| shops | `shop_sign` (coffee_cup, croissant, scissors, burger, fork_and_knife, beer_mug, shopping_basket, bicycle, medical_cross, wrench, awning_red/teal/yellow, chalkboard_sign: placed on the nearest building wall that is not a party wall, colored by `shop=*`/`amenity=*`), `terrace_set` (generated in front of cafés, restaurants, bars: bistro_set_red_umbrella, bistro_set_teal_umbrella, bistro_set_open, long_table_benches), `loading_dock` (grey/yellow roll-up door, open dark bay) |
-| leisure | `picnic_table`, `lounger`, `bleachers` (rows follow the OSM footprint), `playground_equipment` (slide_tower, swing_set, climbing_frame, spring_rider, see_saw, sandbox, splash_pad, play_structure; also generated inside `leisure=playground` areas that have none), `dog_park` (fenced, agility_course / open_run / shaded_corner), `swimming_pool` (turquoise_tiles, deep_blue, splash_green) |
-| rail | `level_crossing` (barrier_gates, crossbuck_flashers, pedestrian_gate: oriented along the crossing street), `buffer_stop`, `rail_signal` (dwarf_signal, mast_two_aspects, mast_three_aspects) |
-| power grid | `power_tower` (lattice_double_circuit like the rue d'Argenson pylon, steel_monopole, h_frame_portal), `hv_line` (aggregate of `power=line`: sagging conductors between two consecutive pylons, layer `hv_lines`), `substation` (fenced yard with transformers) |
-| amenities | `drinking_fountain`, `fountain`, `charging_station`, `recycling_station`, `telephone`, `bike_repair_station`, `flagpole` (canadian_flag, quebec_flag, banner_pennant), `radio_mast`, `storage_tank`, `artwork`, `info_panel` |
-
-Not modelled: `highway=crossing` nodes (the road aggregate draws zebras from `footway=crossing` lines),
-`man_made=surveillance`, `railway=switch`, entrances, kerbs, routes, restrictions, boundaries.
-
-### Life: cars, trucks, people, squirrels, cats (not in OpenStreetMap)
-
-`import` also invents these, deterministically (seeded), as ordinary prims of `osm.usda` (`gen_car_*`, ...), so you can
-deactivate any of them in the selection layer. All are instanced point types with **named variants** (colors / poses):
-
-| type (layer) | variants | placement |
-|---|---|---|
-| `car` (vehicles) | compact_red, compact_silver, sedan_white/black/grey/blue, hatchback_white/green, suv_black/silver/white/burgundy, pickup_white/dark_blue, minivan_grey/white, taxi, police | both curbs of streets (gaps at junctions, hydrants, crossings, driveways; `OCCUPANCY_SCALE` in `assets/vehicles.py`), parking lots, a few driving in lanes |
-| `truck` (vehicles) | delivery_van_white, post_van_red_white, box_truck_white/blue, semi_trailer_white, semi_container_green, garbage_truck_green, snow_plough_orange, cement_mixer | backed against industrial loading walls, curbside on busy streets, a few driving |
-| `person` (people) | walker_red_coat/teal_coat/mustard/grey_parka, jogger_orange, kid_yellow/blue, elder_with_cane, cyclist, dog_walker, sitting_blue/orange | sidewalks, park lawns, benches (sitting), bus stops, in front of houses |
-| `squirrel` (critters, x1.5) | grey/black x sitting, running, on_trunk | park lawns, tree trunks |
-| `cat` (critters) | tabby_sitting, black_sitting, ginger_loaf, tuxedo_walking, white_sitting, grey_sleeping | in front of houses (stoops), park lawns |
-
-psc test block: ~580 cars, 14 trucks, ~230 people, ~40 squirrels, ~25 cats. Preview a type with `scad-city sheet car -n 24 --png x.png`.
-Not modeled yet: people on balconies / cafe terraces, cats on roofs and fences (points have no height).
-
-### Animated sun (sunrise to sunset)
+### Start from your own area
 
 ```sh
-uv run scad-city sun --area psc [--date 2026-06-21] [--duration 30] [--fps 60] [-o build/psc/scene/sun.usda]
+# 1. Download the OSM data of a bounding box (south,west,north,east); cached in build/osm/psc.json
+uv run scad-city download --area psc --bbox 45.4812,-73.5695,45.4888,-73.5555
+# 2. Build scenes/psc/osm.usda: guide polygons + generated trees, poles, cars, people
+uv run scad-city import --area psc
+# 3. Select what to build: everything outside the polygon is deactivated (scenes/psc/scene.usda)
+uv run scad-city select --area psc \
+  --keep-polygon "45.4826,-73.5668 45.4870,-73.5668 45.4878,-73.5600 45.4860,-73.5578 45.4826,-73.5590"
+# 4. Build
+uvx ninja
 ```
 
-Computes the real solar path at the area's latitude/longitude (NOAA formulas; default date: summer solstice; Montreal:
-sunrise 05:05 az 54, noon elevation 68 deg, sunset 20:46 az 306) and maps sunrise -> sunset onto frames
-`0 .. duration*fps-1` (1799 by default), `timeCodesPerSecond = framesPerSecond = 60`. It writes two layers next to `scene.usda`:
+For another area name `NAME`, run the same commands with `--area NAME`, then `uvx ninja -f build/NAME/scene.ninja`
+after `uv run scad-city plan scenes/NAME/scene.usda`, or copy `full.ninja` (it only sets `area = NAME`).
 
-- `sun.usda`: `over` prims of the scene's `DistantLight` (rotation, color from ~1900 K deep orange at the horizon to warm white
-  ~5500 K at noon, intensity) and `DomeLight` (pink/purple at dawn and dusk, blue-white at noon), one time sample per frame;
-- `scene_animated.usda`: the root layer to open: sublayers `sun.usda` (strongest) over `scene.usda`, plus the time metadata
-  (a stage only reads the time metadata of its root layer, and `scene.usda` is left untouched).
+### The whole neighbourhood
 
-`uvx ninja` builds both, and `renders/sun_strip.png` (8 frames across the day, labeled with local time and sun angles; `scad-city sun-strip
-build/psc/scene/scene_animated.usda -o strip.png`). The 1800 frames are NOT rendered by default:
-
-```sh
-mkdir -p build/psc/renders/sun && /path/to/OpenUSD/bin/usdrecord --disableCameraLight --camera /World/cameras/iso -w 1280 \
-  --frames 0:1799 build/psc/scene/scene_animated.usda build/psc/renders/sun/frame.####.png
-ffmpeg -framerate 60 -i build/psc/renders/sun/frame.%04d.png -c:v libx264 -pix_fmt yuv420p build/psc/renders/sun.mp4
-```
-
-(`SCAD_CITY_USD_ROOT` / `usd_root` sets the USD build; `scad-city render` is for single frames: `--frames` needs usdrecord directly.)
-
-### Another area
-
-Every area has its own build dir, `build/<area>/` (`<area>` = the folder name in `scenes/`):
-
-```sh
-uv run scad-city download --area name --bbox S,W,N,E
-uv run scad-city import --area name
-uv run scad-city select --area name --keep-polygon "..."
-uv run scad-city plan scenes/<name>/scene.usda     # writes build/<name>/scene.ninja + params/**
-uvx ninja -f build/<name>/scene.ninja              # assets, layers, scene, sheets, renders
-```
-
-or copy `full.ninja` (it only sets `area = <name>`) and run `uvx ninja -f <copy>.ninja`.
-
-### The whole of north Pointe-Saint-Charles (canal to railway)
-
-The polygon below follows the south bank of the Lachine Canal (north-west side), the
-CN railway (Subdivision Montréal and the line to the apex near the canal, south-east side) and
-Autoroute 15 / Rue Wellington end (south-west). Expect on the order of 3,500 residential buildings,
-9,000 trees and 4,500 road segments: a big build, so run `scad-city stats build/psc-full/scene/scene.usda`
-afterwards to check the triangle budget. This is the command to fetch and build the entire area
-yourself:
+The polygon follows the south bank of the Lachine Canal, the CN railway and Autoroute 15. Expect about 3,500 residential
+buildings, 9,000 trees and 4,500 road segments: a big build. Check the triangle budget afterwards with
+`uv run scad-city stats build/psc-full/scene/scene.usda`.
 
 ```sh
 uv run scad-city download --area psc-full --bbox 45.4745,-73.5760,45.4925,-73.5440   # ~36 MB cache, about a minute
-uv run scad-city import --area psc-full
-# -> scenes/psc-full/osm.usdc (binary when the layer exceeds 20 MB; osm.usda otherwise)
+uv run scad-city import --area psc-full      # -> scenes/psc-full/osm.usdc
 
 uv run scad-city select --area psc-full --keep-polygon "45.4774,-73.5755 45.4815,-73.5698 45.4864,-73.5632 45.4890,-73.5582 45.4901,-73.5567 45.4871,-73.5564 45.4844,-73.5567 45.4823,-73.5579 45.4806,-73.5602 45.4790,-73.5629 45.4772,-73.5660 45.4763,-73.5701 45.4759,-73.5755"
-# -> scenes/psc-full/scene.usda (committed; the polygon is the red /World/boundary guide outline)
 
-uvx ninja -f full.ninja        # plan + build everything into build/psc-full/
+uvx ninja -f full.ninja                      # -> build/psc-full/
 ```
 
-The south-west end is clipped by the bbox; widen the western longitude to extend towards
-Rue Saint-Patrick / Côte-Saint-Paul.
-
-## Commands
-
-`scad-city --help` lists them; each one has its own `--help`.
-
-| command | purpose |
-|---|---|
-| `assets list` | registered asset types, in OSM matching order, with layer and kind |
-| `assets describe TYPE` | params, layer, kind, OSM queries of an asset type |
-| `download --area NAME --bbox S,W,N,E [--force]` | download and cache all raw OSM data of the bbox (Overpass): `build/osm/<area>.json` + `<area>.meta.json`; nothing is downloaded when the cache exists |
-| `import --area NAME [--bbox S,W,N,E] [--format auto\|usda\|usdc] [--seed N]` | build `scenes/<area>/osm.usda` from the cache (flat guides for every element, plus generated trees/lamps/benches); downloads first if the cache is missing |
-| `analyze --area NAME [--json FILE] [--top N]` | which asset type handles each cached OSM element; unhandled ones grouped by main tag (to find objects to model next) |
-| `fetch ...` | deprecated: `download` + `import` |
-| `select --area NAME [--keep-polygon "lat,lon ..."] [--deactivate P...] [--activate P...] [--set P param=value]` | edit the selection layer `scenes/<area>/scene.usda` without touching other opinions |
-| `sun --area NAME [--date D] [--duration 30] [--fps 60]` | animated sun layer `sun.usda` + root `scene_animated.usda` (sunrise -> sunset, colors, intensity) |
-| `sun-strip STAGE -o PNG [--frames 8]` | render frames spread over the animation into one labeled contact strip |
-| `plan scenes/<area>/scene.usda [-o build/<area>/scene.ninja] [--depfile F]` | compose the layer, randomize params, write `build/<area>/params/**.json` and the inner ninja file |
-| `asset SPEC.json... (-o X.usda \| --outdir DIR)` | build assets (all variants) from param specs; run by ninja |
-| `library SPEC.json -o X.usda` | same as `asset`, for shared instanced libraries (trees, lamps, ...) |
-| `layer MANIFEST.json -o X.usda` | write a scene layer (`/World/<layer>/...` referencing assets) |
-| `scene SCENE.json LAYER... -o X.usda` | scene root: sublayers, cameras, lights |
-| `generate TYPE [-p k=v]... [--seed N] -o X.usda` | one standalone sample asset |
-| `sheet [TYPE] [-n 12] [--seed N] [-p k=v]... [-o X.usda] [--png X.png] [--update X.usda]` | contact sheet of randomized samples; `--update` regenerates a sheet from the parameters stored in it |
-| `render STAGE -o X.png [--camera /World/cameras/iso] [-w 1280] [--guides]` | render with `usdrecord` (Storm); `--guides` shows the flat OSM guides |
-| `selection-view SCENE_JSON -o X.usda` | stage over the selection layer with cameras (ninja renders it as `selection.png`) |
-| `regen FILE` | re-run the command stored in the file's layer metadata |
-| `stats STAGE` | triangle count per scene layer |
-
-Typical development loop for an asset type:
+### Edit the selection
 
 ```sh
-uv run scad-city sheet tree -n 12 --seed 1 --png build/sheets/tree.png   # look at it
-uv run scad-city sheet --update build/sheets/tree.usda -p height=11       # tweak, same sheet
-uv run scad-city sheet tree --seed 2 -o build/sheets/tree.usda            # new random draw
+uv run scad-city select --area psc --deactivate way_47175603       # prim name, OSM id (way/123) or full path
+uv run scad-city select --area psc --activate way_47175603         # undo
+uv run scad-city select --area psc --set rel_5182708 levels=8 --set rel_5182708 height=33.6
+uv run scad-city select --area psc --set node_10 variant=conifer_tall
+uvx ninja                                                           # rebuilds only what changed
 ```
 
-## USD structure
+Or edit `scenes/psc/scene.usda` in a text editor, or deactivate prims in `usdview` and save the edit target. More in
+[`docs/REFERENCE.md`](docs/REFERENCE.md#selecting-by-hand-non-destructive).
 
-```
-scenes/<area>/osm.usda[c]                    /World/<layer>/<name>: Xform (city:asset, city:osmId, city:<param>...)
-                                             + child Mesh `guide` (purpose guide: flat polygon/ribbon/disc)
-scenes/<area>/scene.usda                     selection layer: sublayers osm, `over`s (active=false, overrides),
-                                             /World/boundary
-build/<area>/assets/<type>/<key>.usda        interface layer: /<key> (kind = component) with a `variant`
-                                      variant set (named variants: round, conifer_tall, ...); each variant
-                                      payloads <key>.vN.usdc (N = variant index)
-build/<area>/assets/<type>/<key>.vN.usdc     geometry of variant N: /geo/mesh (vertex colors, no materials)
-build/<area>/scene/layers/<layer>.usda       overs on the OSM prims: <prim>/render references the asset
-build/<area>/scene/scene.usda                sublayers: generated layers (strongest), selection layer (-> osm);
-                                             /World/cameras/{iso,top,close}, lights, backdrop
-build/<area>/sheets/<type>.usda              contact sheet: /World/items/<label_variantname>, labels, cameras
+### Switch a variant live
+
+In `usdview`, select a tree's `render` prim (for example `/World/vegetation/node_2401023344/render`) and change its
+`variant` variant set in the Metadata/Composition panel. From Python, with the `usd-core` that `uv` installed:
+
+```python
+from pxr import Usd
+stage = Usd.Stage.Open("build/psc/scene/scene.usda")
+vs = stage.GetPrimAtPath("/World/vegetation/node_2401023344/render").GetVariantSets().GetVariantSet("variant")
+print(vs.GetVariantNames()); vs.SetVariantSelection("conifer_tall")   # session layer only; stage.Export(...) to keep it
 ```
 
-- **Asset kinds.** *footprint* (buildings): one asset per footprint, variants are alternative
-  styles on the same ground shape. *instanced* (tree, street_lamp, bench): one shared library
-  per type; every `render` prim references it (`instanceable`) and picks a variant by name.
-  *aggregate* (ground, water, road, railway): one mesh for the whole layer.
-- **Scene layers**: ground, water, railway, roads, civic, industrial, commercial, residential,
-  vegetation, street_furniture. One USD layer each, so they can be muted/replaced independently.
-- **Variants.** In usdview, select a tree's `render` prim and change its `variant` variant set: the
-  geometry switches live. For a building, the variants share the same ground footprint.
-- **Metadata** (so a stage can rebuild itself): asset root prims carry
-  `customData["scad_city"] = {type, key, params, seed, ...}` (and per-variant params on
-  `/<key>/geo`); scene prims carry the OSM id and params; every generated layer carries
-  `customLayerData["scad_city"] = {command: [argv...], ...}`.
-  `scad-city regen FILE` replays the stored command, `scad-city sheet --update FILE` rebuilds a
-  sheet from its stored type / n / seed / overrides.
+To make a choice permanent and rebuild-proof, use `select --set PRIM variant=NAME`: it is stored in the selection layer.
 
-## Adding an asset type
+## Add an asset type
 
-See `docs/ADDING_AN_ASSET_TYPE.md` (anatomy, OSM params, contact sheet loop, registration as a
-built-in or as a separate package through the `scad_city.assets` entry point, triangle budget).
-A complete external plugin lives in `examples/scad-city-newsbox/`:
+An asset type is a Python class with typed parameters (`Param`), a `build123d` model function and a list of named
+variants. Built-in types live in `src/scad_city/assets/`; external packages register theirs through the
+`scad_city.assets` entry point group, no fork needed.
+
+- Guide: [`docs/ADDING_AN_ASSET_TYPE.md`](docs/ADDING_AN_ASSET_TYPE.md) (anatomy, OSM parameters, contact-sheet loop,
+  registration, triangle budget, objects that are not in OSM).
+- Working plugin: [`examples/scad-city-newsbox`](examples/scad-city-newsbox) (a newspaper box).
 
 ```sh
 uv run --with ./examples/scad-city-newsbox scad-city assets list
 uv run --with ./examples/scad-city-newsbox scad-city sheet news_box -n 4 -o build/dev-plugin/news_box.usda --png build/dev-plugin/news_box.png
+uv run scad-city analyze --area psc      # which OSM objects no type handles yet: ideas for the next type
 ```
+
+The development loop is `scad-city sheet TYPE -n 12 --seed 1 --png x.png`, look, tweak, `sheet --update x.usda -p height=11`.
+
+## Documentation
+
+| file | content |
+|---|---|
+| [`docs/REFERENCE.md`](docs/REFERENCE.md) | all commands, selecting by hand, hand-added prims, the list of props and life types with their variants, animated sun details, USD layout |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | pipeline, non-destructive workflow, asset plugin interface, triangle budget |
+| [`docs/ADDING_AN_ASSET_TYPE.md`](docs/ADDING_AN_ASSET_TYPE.md) | write your own asset type or plugin |
+| [`docs/MOODBOARD.md`](docs/MOODBOARD.md) | the visual style and how it is translated to Pointe-Saint-Charles data |
+
+`scad-city --help` lists the commands; each has its own `--help`. Offline tests: `uv run pytest`.
+
+## Limitations / known gaps
+
+- **Shadows:** the scene has a shadow-casting sun, but `usdrecord` (Storm) does not render those shadows, so the PNGs
+  are unshadowed.
+- **Corner buildings** get a street facade on one side only.
+- **No service drops** from the poles to the buildings: the wires run pole to pole.
+- **Cats and people are ground-level only** (placed as points, no height): none on balconies, roofs or fences.
+- **Data accuracy is OSM's.** Missing levels, heights, names or whole buildings show up as such; generated props
+  (poles, parked cars, trees, backyards) are plausible, not surveyed.
+- Builds of the full area are large; the 1,800 sun frames are not rendered by default.
+
+## Credits and licenses
+
+- Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the
+  [ODbL](https://opendatacommons.org/licenses/odbl/). Anything derived from the data (the `osm.usd*` layers and the
+  scenes built from them) carries the same attribution.
+- Built with [OpenUSD](https://openusd.org) (`pxr`, `usdrecord`, `usdview`), [build123d](https://github.com/gumyr/build123d),
+  [shapely](https://shapely.readthedocs.io), [uv](https://docs.astral.sh/uv/) and [ninja](https://ninja-build.org).
+- The visual style is *inspired by* the diorama look of *The Legend of Zelda: Echoes of Wisdom*. No game assets, models,
+  textures or screenshots are used or distributed in this repository; all renders here are of our own generated scenes.
