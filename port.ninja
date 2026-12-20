@@ -1,0 +1,3 @@
+# `uvx ninja -f port.ninja` builds the port land-use test area into build/port/ (see scripts/make_land_areas.py).
+area = port
+include area.ninja

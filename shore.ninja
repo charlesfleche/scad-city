@@ -1,0 +1,3 @@
+# `uvx ninja -f shore.ninja` builds the shore land-use test area into build/shore/ (see scripts/make_land_areas.py).
+area = shore
+include area.ninja

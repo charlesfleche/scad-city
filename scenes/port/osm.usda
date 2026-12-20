@@ -1,0 +1,32 @@
+#usda 1.0
+(
+    customLayerData = {
+        dictionary scad_city = {
+            string area = "port"
+            string bbox = "[45.54976601818623, -73.53607255508936, 45.711643683656646, -73.47191324895107]"
+            string command = '["import", "--area", "port"]'
+            string origin = "[45.5048, -73.5874]"
+            int seed = 0
+            double tile_size = 1000
+            int tiles = 5
+            string units = "meters, Z-up, x=east y=north around origin; tile layers are local to their tile corner"
+        }
+    }
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [
+        @./osm/t_ep04_np05.usdc@,
+        @./osm/t_ep04_np06.usdc@,
+        @./osm/t_ep05_np05.usdc@,
+        @./osm/t_ep05_np06.usdc@,
+        @./osm/t_ep08_np22.usdc@
+    ]
+    upAxis = "Z"
+)
+
+def Xform "World" (
+    kind = "group"
+)
+{
+}
+

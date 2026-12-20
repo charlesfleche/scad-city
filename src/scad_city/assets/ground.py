@@ -8,6 +8,7 @@ from shapely.ops import unary_union
 import math
 
 import numpy as np
+from shapely import affinity
 from shapely.geometry import box as sbox
 from shapely.geometry.polygon import orient
 
@@ -18,10 +19,21 @@ from ..trim import extrude_geom_nb as extrude_geom
 from .base import AssetType, Param, Part
 
 PARKS = {"park", "garden", "grass", "recreation_ground", "village_green", "meadow", "common"}
-GREEN = PARKS | {"forest", "wood", "playground", "pitch", "cemetery", "scrub"}
+GOLF = {"golf_course", "fairway", "golf_green", "golf_tee", "golf_rough"}
+FARM = {"farmland", "orchard", "vineyard", "greenhouse_horticulture", "farmyard"}
+GREEN = PARKS | {"forest", "wood", "playground", "pitch", "cemetery", "scrub", "wetland"} | GOLF | {"orchard", "vineyard"}
+FOREST = {"forest", "wood"}
+# polygons that are drawn above a wood (clearings): the forest scatter keeps off them too
+CLEARINGS = {"grass", "meadow", "village_green", "recreation_ground", "playground", "pitch", "parking", "garden",
+             "cemetery", "scrub", "wetland"} | GOLF | FARM | {"sand", "beach", "bunker", "apron", "quarry", "landfill",
+                                                              "construction", "brownfield"}
 LANDUSE_TAGS = {"residential", "industrial", "commercial", "retail", "railway", "cemetery",
                 "grass", "forest", "meadow", "recreation_ground", "village_green", "construction",
-                "brownfield", "parking"}
+                "brownfield", "parking", "farmland", "orchard", "vineyard", "greenhouse_horticulture", "farmyard",
+                "quarry", "landfill", "port"}
+GOLF_TAGS = {"fairway": "fairway", "green": "golf_green", "tee": "golf_tee", "bunker": "bunker", "rough": "golf_rough"}
+NATURAL_TAGS = {"wood": "forest", "scrub": "scrub", "grass": "grass", "grassland": "grass", "heath": "scrub",
+                "sand": "sand", "beach": "beach", "wetland": "wetland", "bare_rock": "quarry", "shingle": "sand"}
 LEISURE_TAGS = {"park", "garden", "pitch", "playground", "common"}
 # diorama colors (sRGB hex)
 SOIL = "#7a5a3c"        # slab sides
@@ -33,14 +45,22 @@ LANDUSE_COLORS = {
     "parking": "#a8a49a", "industrial": "#c4b8a2", "railway": "#9c9487", "retail": "#d9c0b4",
     "commercial": "#d9c9b4", "residential": "#69b852", "construction": "#d1b990",
     "brownfield": "#cdb98f", "default": "#69b852",
+    # land use generators (forest.py, golf.py, farmland.py, airport.py, port.py, shoreline_props.py)
+    "golf_course": "#74c457", "fairway": "#8ee060", "golf_green": "#a6ee6c", "golf_tee": "#9fe070", "golf_rough": "#5fae48",
+    "bunker": "#f1dca2", "sand": "#efd9a0", "beach": "#f3deaa", "wetland": "#6fb88a",
+    "farmland": "#c2a169", "orchard": "#86c25a", "vineyard": "#9bbf5c", "greenhouse_horticulture": "#b8c9a0",
+    "farmyard": "#cdb48a", "quarry": "#b4aca0", "landfill": "#a69c86", "apron": "#c4c2bc", "port": "#b9b9b4", "aerodrome": "#a9d77a", "marina": "#b9ad94",
 }
 # Grass classes are mottled (lit lime <-> shadow green, value noise per cell) with a darker edge band (EoW).
 GRASS_LIT, GRASS_MID, GRASS_SHADOW = "#7bcb5a", "#5cb04a", "#3c8f48"
 MOTTLED = {"park", "garden", "grass", "recreation_ground", "village_green", "meadow", "forest", "wood", "cemetery",
-           "scrub", "residential"}
+           "scrub", "residential", "golf_course", "golf_rough", "wetland", "orchard", "vineyard"}
+# under the canopy: a darker, bluer green than the lawns, so woods read from far away
+FOREST_LIT, FOREST_MID, FOREST_SHADOW = "#4a9a4a", "#3c8641", "#2c6e3a"
 EDGE_BAND = {"park", "garden", "grass", "recreation_ground", "village_green", "meadow", "forest", "wood", "cemetery"}
+STRIPED = {"fairway": (4.0, 0.9, 1.07), "golf_green": (2.4, 0.95, 1.05)}  # mowing stripes: (width m, dark k, light k)
 PRIORITY = {"residential": 1, "industrial": 1, "commercial": 1, "retail": 1, "railway": 1,
-            "construction": 1, "brownfield": 1}  # everything else is drawn above (2-3)
+            "construction": 1, "brownfield": 1, "port": 1, "aerodrome": 0.5, "marina": 1}  # everything else is drawn above (2-3)
 
 
 def _hash01(ix: int, iy: int, salt: int = 0) -> float:
@@ -70,6 +90,42 @@ def grass_color(x: float, y: float, salt: int = 0):
     lit, mid, dark = hex_color(GRASS_LIT), hex_color(GRASS_MID), hex_color(GRASS_SHADOW)
     c = lerp_color(dark, mid, min(1.0, n * 2)) if n < 0.5 else lerp_color(mid, lit, (n - 0.5) * 2)
     return shade(c, 0.97 + 0.06 * _hash01(int(x // 3), int(y // 3), salt + 9))
+
+
+def forest_color(x: float, y: float, salt: int = 0):
+    n = 0.6 * vnoise(x, y, 30.0, salt + 2) + 0.4 * vnoise(x, y, 9.0, salt + 7)
+    lit, mid, dark = hex_color(FOREST_LIT), hex_color(FOREST_MID), hex_color(FOREST_SHADOW)
+    c = lerp_color(dark, mid, min(1.0, n * 2)) if n < 0.5 else lerp_color(mid, lit, (n - 0.5) * 2)
+    return shade(c, 0.97 + 0.06 * _hash01(int(x // 3), int(y // 3), salt + 9))
+
+
+def stripe_parts(geom, base: str, width: float, dark: float, light: float, z: float):
+    """Fairway mowing stripes: each polygon is cut into bands `width` m wide running along its long axis, alternately
+    darker and lighter than `base` (fewer, cleaner triangles than a checkerboard of cells)."""
+    out = []
+    b = hex_color(base)
+    for g in getattr(geom, "geoms", [geom]):
+        if g.geom_type != "Polygon" or g.is_empty or g.area < 1.0:
+            continue
+        r = g.minimum_rotated_rectangle
+        ang = 0.0
+        if r.geom_type == "Polygon":
+            c = list(r.exterior.coords)
+            e = max(((math.dist(c[i], c[i + 1]), c[i], c[i + 1]) for i in range(2)), key=lambda t: t[0])
+            ang = math.degrees(math.atan2(e[2][1] - e[1][1], e[2][0] - e[1][0]))
+        o = g.centroid
+        q = affinity.rotate(g, -ang, origin=o)
+        x0, y0, x1, y1 = q.bounds
+        bands = ([], [])
+        k0 = math.floor(y0 / width)
+        for k in range(k0, math.ceil(y1 / width)):
+            bands[k % 2].append(sbox(x0 - 1, k * width, x1 + 1, (k + 1) * width))
+        for i, (bs, kk) in enumerate(zip(bands, (dark, light))):
+            if not bs:
+                continue
+            piece = affinity.rotate(q.intersection(unary_union(bs)), ang, origin=o)
+            out += flat_parts(piece, z, shade(b, kk))
+    return out
 
 
 def mottled_cells(geom, cell: float, color_at, max_cells: int = 14000):
@@ -118,10 +174,22 @@ def classify(tags: dict) -> str | None:
         return "park" if tags["leisure"] == "common" else tags["leisure"]
     if tags.get("amenity") == "parking":
         return "parking"
+    if tags.get("leisure") == "marina":
+        return "marina"
+    if tags.get("leisure") == "golf_course":
+        return "golf_course"
+    if tags.get("golf") in GOLF_TAGS:
+        return GOLF_TAGS[tags["golf"]]
+    if tags.get("aeroway") == "apron":
+        return "apron"
+    if tags.get("aeroway") == "aerodrome":
+        return "aerodrome"
+    if tags.get("industrial") == "port" or tags.get("landuse") == "port" or tags.get("harbour") == "yes":
+        return "port"
     if tags.get("landuse") in LANDUSE_TAGS:
         return tags["landuse"]
-    if tags.get("natural") in ("grass", "wood", "scrub"):
-        return "forest" if tags["natural"] == "wood" else "grass"
+    if tags.get("natural") in NATURAL_TAGS:
+        return NATURAL_TAGS[tags["natural"]]
     return None
 
 
@@ -183,21 +251,28 @@ class Ground(AssetType):
             poly = (poly if poly.is_valid else poly.buffer(0)).intersection(land)
             if not poly.is_empty:
                 by_class.setdefault(cls, []).append(poly)
-        prio_of = lambda c: PRIORITY.get(c, 3 if c in ("parking", "pitch", "playground") else 2)
+        prio_of = lambda c: PRIORITY.get(c, 3 if c in ("parking", "pitch", "playground") or c in GOLF - {"golf_course", "golf_rough"}
+                                         or c in ("sand", "beach", "bunker", "apron") else 2)
+        # inside one priority: clearings (meadow, grass, fields...) above woods above parks
+        order = lambda c: 0 if c in CLEARINGS else 1 if c in FOREST else 2
         occupied = None
-        for cls in sorted(by_class, key=lambda c: (-prio_of(c), c)):
+        for cls in sorted(by_class, key=lambda c: (-prio_of(c), order(c), c)):
             geom = unary_union(by_class[cls]).buffer(0)
             vis = geom if occupied is None else geom.difference(occupied)
             occupied = geom if occupied is None else occupied.union(geom)
             hexc = LANDUSE_COLORS.get(cls, LANDUSE_COLORS["default"])
             top = 0.02 * prio_of(cls)
-            if cls in MOTTLED:
+            if cls in STRIPED:
+                w, dk, lt = STRIPED[cls]
+                parts += stripe_parts(vis, hexc, w, dk, lt, top)
+            elif cls in MOTTLED:
                 cell = 8.0 if cls == "residential" else 8.0
-                for piece, col in mottled_cells(vis, cell, lambda x, y: grass_color(x, y)):
+                color_at = (lambda x, y: forest_color(x, y)) if cls in FOREST else (lambda x, y: grass_color(x, y))
+                for piece, col in mottled_cells(vis, cell, color_at):
                     parts += flat_parts(piece, top, col)  # decal: sides/bottom are buried
                 if cls in EDGE_BAND:  # darker rim where the lawn meets paths and walls
                     ring = vis.difference(vis.buffer(-1.1))
-                    parts += flat_parts(ring, top + 0.012, shade(hex_color(GRASS_SHADOW), 1.08))
+                    parts += flat_parts(ring, top + 0.012, shade(hex_color(FOREST_SHADOW if cls in FOREST else GRASS_SHADOW), 1.08))
             else:
                 for piece, col in mottled_cells(vis, 12.0, lambda x, y: shade(hex_color(hexc), 0.96 + 0.08 * vnoise(x, y, 40.0, 3))):
                     parts += flat_parts(piece, top, col)

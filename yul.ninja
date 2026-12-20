@@ -1,0 +1,3 @@
+# `uvx ninja -f yul.ninja` builds the yul land-use test area into build/yul/ (see scripts/make_land_areas.py).
+area = yul
+include area.ninja

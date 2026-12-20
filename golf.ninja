@@ -1,0 +1,3 @@
+# `uvx ninja -f golf.ninja` builds the golf land-use test area into build/golf/ (see scripts/make_land_areas.py).
+area = golf
+include area.ninja
