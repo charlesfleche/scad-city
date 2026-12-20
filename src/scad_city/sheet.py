@@ -9,7 +9,7 @@ import numpy as np
 from pxr import Gf, UsdGeom
 
 from . import registry, usdio
-from .assetgen import build_mesh, sample_footprints, sample_spec
+from .assetgen import build_mesh, load_spec, sample_footprints, sample_spec
 from .mesh import Mesh
 from .palette import hex_color
 from .util import make_rng
@@ -22,12 +22,18 @@ def _quad(x0, y0, x1, y1, z, color) -> Mesh:
                 np.tile(np.array(color, dtype=np.float32), (4, 1)))
 
 
+def _empty() -> Mesh:
+    z = np.zeros((0, 3))
+    return Mesh(z.astype(np.float32), z.astype(np.int32), z.astype(np.float32), z.astype(np.float32))
+
+
 def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: dict | None,
                command: list[str]):
     """Write a sheet stage with `n` samples (all variants x several footprints for buildings)."""
     t = registry.get(type_name)
     overrides = overrides or {}
     items = []  # (label, mesh, spec/params meta)
+    refs: dict[str, dict] = {}  # label -> {"asset", "variant"}: cells referencing the scene library
     if t.kind == "aggregate":
         spec = sample_spec(t, seed, overrides)
         items.append(("sample", build_mesh(t, spec, 0), spec["params"]))
@@ -42,13 +48,25 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
                               {"variant": v, **{k: x for k, x in spec["params"].items() if k != "footprint"}}))
     else:
         cols = max(1, math.ceil(math.sqrt(n * 1.6)))
+        # row 0: every variant of the library the scene uses (referenced, variant-switchable)
+        lib_json = Path("build/params") / t.name / f"{t.name}.json"
+        lib_usda = Path("build/assets") / t.name / f"{t.name}.usda"
+        if lib_json.exists() and lib_usda.exists():
+            lib = load_spec(lib_json)
+            cols = max(cols, t.variant_count)
+            for v in range(t.variant_count):
+                label = f"lib_v{v}"
+                items.append((label, build_mesh(t, lib, v), {"variant": v, "library": str(lib_usda),
+                                                             **lib["variant_params"][v]}))
+                refs[label] = {"asset": lib_usda, "variant": f"v{v}"}
+            while len(items) % cols:  # pad the row so the randomized samples start on a new one
+                items.append((f"pad{len(items)}", _empty(), {}))
+        # then n randomized samples (new params per cell, one variant each)
         for i in range(n):
             spec = sample_spec(t, seed * 1000 + i, overrides)
-            spec["variant_params"] = [spec["variant_params"][i % t.variant_count]]
-            spec["variants"] = 1
+            v = i % t.variant_count
             spec["key"] = f"{t.name}_{i}"
-            items.append((f"item{i}", build_mesh(t, spec, 0), {"variant": i % t.variant_count,
-                                                              **spec["variant_params"][0]}))
+            items.append((f"item{i}", build_mesh(t, spec, v), {"variant": v, **spec["variant_params"][v]}))
     extents = [(m.points.max(0) - m.points.min(0)) if len(m.points) else np.zeros(3) for _, m, _ in items]
     cell = max(max(float(e[0]), float(e[1])) for e in extents) * 1.25 + 2
     rows = math.ceil(len(items) / cols)
@@ -67,7 +85,12 @@ def make_sheet(type_name: str, n: int, seed: int, out: str | Path, overrides: di
         else:
             ox = oy = 0
         xf.AddTranslateOp().Set(Gf.Vec3d(float(cx + ox), float(cy + oy), 0))
-        usdio.define_mesh(stage, f"/World/items/{label}/mesh", mesh)
+        if label in refs:  # reference the library asset and select its variant
+            geo = UsdGeom.Xform.Define(stage, f"/World/items/{label}/asset")
+            geo.GetPrim().GetReferences().AddReference(usdio.rel(out, refs[label]["asset"]))
+            geo.GetPrim().GetVariantSets().GetVariantSet("variant").SetVariantSelection(refs[label]["variant"])
+        elif len(mesh.points):
+            usdio.define_mesh(stage, f"/World/items/{label}/mesh", mesh)
         xf.GetPrim().SetCustomDataByKey(usdio.META_KEY, usdio._to_usd_dict({"type": t.name, **meta}))
     gx0, gx1 = -cell / 2, (cols - 0.5) * cell
     gy0, gy1 = -(rows - 0.5) * cell, cell / 2

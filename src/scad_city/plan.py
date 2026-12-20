@@ -224,7 +224,8 @@ def plan(svg_path: Path, out_ninja: Path, depfile: Path | None = None) -> dict:
     for n, t in types.items():
         su = build / "sheets" / f"{n}.usda"
         sp = build / "sheets" / f"{n}.png"
-        edges.append(f"build {su}: sheet | {sheet_srcs[n]}\n  type = {n}\n")
+        lib_dep = f" || assets_{n}" if t.kind == "instanced" and n in phonies else ""
+        edges.append(f"build {su}: sheet | {sheet_srcs[n]}{lib_dep}\n  type = {n}\n")
         edges.append(f"build {sp}: render {su}\n  camera = /World/cameras/iso\n")
         all_targets += [str(su), str(sp)]
 

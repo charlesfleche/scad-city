@@ -64,7 +64,7 @@ def source_files(t: AssetType) -> list[str]:
     import inspect
     from pathlib import Path
 
-    common = ["assets/base.py", "assets/building.py", "mesh.py", "usdio.py", "palette.py", "util.py"]
+    common = ["assets/base.py", "assets/building.py", "mesh.py", "usdio.py", "palette.py", "util.py", "sheet.py", "assetgen.py"]
     here = Path(__file__).parent
     files = [str(here / c) for c in common]
     f = inspect.getsourcefile(type(t))

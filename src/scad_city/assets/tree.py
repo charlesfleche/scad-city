@@ -22,8 +22,8 @@ class Tree(AssetType):
     variant_count = 8
     svg_color = "#2f9e44"
     svg_radius = 3.0
-    tolerance = 0.5
-    angular = 1.2
+    tolerance = 0.9
+    angular = 1.7
     params = [
         Param("height", float, 8.5, "Total tree height (m)", range=(7.0, 11.0)),
         Param("shape", str, "round", "Canopy shape", choices=["round", "round", "cone"]),
@@ -77,7 +77,7 @@ class Tree(AssetType):
         from shapely.geometry import LineString
         from shapely.ops import unary_union
 
-        MIN_DIST, CLUMP_STEP = 8.0, 34.0
+        MIN_DIST, CLUMP_STEP = 9.0, 34.0
         out = []
         placed = [s.rings[0][0] for s in shapes_by_asset.get(self.name, [])]
         lines = []
@@ -104,7 +104,7 @@ class Tree(AssetType):
                 while x < x1:
                     cx, cy = x + rng.uniform(0, CLUMP_STEP), y + rng.uniform(0, CLUMP_STEP)
                     x += CLUMP_STEP
-                    if rng.random() > 0.55:
+                    if rng.random() > 0.38:
                         continue
                     for _ in range(rng.randint(1, 4)):
                         p = Point(cx + rng.uniform(-8, 8), cy + rng.uniform(-8, 8))
