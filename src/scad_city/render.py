@@ -1,0 +1,56 @@
+"""Run the user's `usdrecord` (Storm) in a clean environment built from the USD root."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+from .util import project_root
+
+
+def find_usd_root() -> Path | None:
+    """`$SCAD_CITY_USD_ROOT`, then `usd_root` in .scad-city.local.toml, else None (PATH lookup)."""
+    env = os.environ.get("SCAD_CITY_USD_ROOT")
+    if env:
+        return Path(env)
+    cfg = project_root() / ".scad-city.local.toml"
+    if cfg.exists():
+        root = tomllib.loads(cfg.read_text()).get("usd_root")
+        if root:
+            return Path(root)
+    return None
+
+
+def _clean_env(root: Path | None) -> dict:
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("PYTHONPATH", "PYTHONHOME", "LD_LIBRARY_PATH", "VIRTUAL_ENV", "PYTHONSAFEPATH")}
+    venv_bin = str(Path(sys.prefix) / "bin")
+    env["PATH"] = os.pathsep.join(p for p in env.get("PATH", "").split(os.pathsep) if p != venv_bin)
+    if root:
+        sp = sorted((root / "lib").glob("python3*/site-packages"))
+        env["PATH"] = f"{root / 'bin'}{os.pathsep}{env['PATH']}"
+        env["PYTHONPATH"] = os.pathsep.join(str(p) for p in sp)
+        env["LD_LIBRARY_PATH"] = str(root / "lib")
+    return env
+
+
+def render(stage: str, out: str, camera: str = "/World/cameras/iso", width: int = 1280) -> bool:
+    """Render `stage` to a PNG. Returns False (with a warning) if usdrecord is unavailable."""
+    root = find_usd_root()
+    env = _clean_env(root)
+    exe = str(root / "bin" / "usdrecord") if root else shutil.which("usdrecord", path=env["PATH"])
+    if not exe or not Path(exe).exists():
+        print("warning: usdrecord not found; skipping render", file=sys.stderr)
+        return False
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    # run through the script shebang: the python picked by PATH may be a uv tool env
+    cmd = [exe, "--camera", camera, "-w", str(width), stage, out]
+    r = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    if r.returncode != 0 or not Path(out).exists():
+        print(r.stdout[-2000:], r.stderr[-2000:], file=sys.stderr)
+        raise RuntimeError(f"usdrecord failed ({r.returncode})")
+    return True

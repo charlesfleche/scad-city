@@ -1,0 +1,121 @@
+"""build123d parts -> triangle meshes, plus small modeling helpers.
+
+build123d is imported lazily so planning commands stay fast.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from .assets.base import Part
+
+TOLERANCE = 0.12  # meters, coarse on purpose (low-poly look)
+ANGULAR = 0.55  # radians
+
+
+@dataclass
+class Mesh:
+    points: np.ndarray  # (N, 3) float32
+    triangles: np.ndarray  # (M, 3) int32
+    normals: np.ndarray  # (N, 3) float32
+    colors: np.ndarray  # (N, 3) float32
+
+    @property
+    def triangle_count(self) -> int:
+        return len(self.triangles)
+
+
+def tessellate(parts: list[Part], tolerance: float = TOLERANCE, angular: float = ANGULAR) -> Mesh:
+    """Tessellate and merge parts. Vertices are per-face, so planar faces stay flat-shaded
+    and curved faces get smooth area-weighted normals."""
+    pts, tris, cols = [], [], []
+    offset = 0
+    for part in parts:
+        if part.shape is None:
+            continue
+        verts, t = part.shape.tessellate(tolerance, angular)
+        if not t:
+            continue
+        pts.append(np.array([(v.X, v.Y, v.Z) for v in verts], dtype=np.float64))
+        tris.append(np.array(t, dtype=np.int64) + offset)
+        cols.append(np.tile(np.array(part.color, dtype=np.float32), (len(verts), 1)))
+        offset += len(verts)
+    if not pts:
+        z = np.zeros((0, 3))
+        return Mesh(z.astype(np.float32), z.astype(np.int32), z.astype(np.float32), z.astype(np.float32))
+    points, triangles, colors = np.vstack(pts), np.vstack(tris), np.vstack(cols)
+    # area-weighted vertex normals
+    a, b, c = (points[triangles[:, i]] for i in range(3))
+    fn = np.cross(b - a, c - a)
+    normals = np.zeros_like(points)
+    for i in range(3):
+        np.add.at(normals, triangles[:, i], fn)
+    ln = np.linalg.norm(normals, axis=1, keepdims=True)
+    normals = np.where(ln > 1e-12, normals / np.maximum(ln, 1e-12), [0, 0, 1])
+    return Mesh(points.astype(np.float32), triangles.astype(np.int32),
+                normals.astype(np.float32), colors)
+
+
+# ---- modeling helpers (all return build123d shapes, z up) -------------------------------
+
+def extrude_polygon(poly, z0: float, z1: float):
+    """Extrude a shapely Polygon (holes supported) from z0 to z1. Returns None if empty."""
+    from build123d import Face, Solid, Vector, Wire
+    from shapely.geometry.polygon import orient
+
+    if poly.is_empty or poly.area < 1e-4 or z1 <= z0:
+        return None
+    poly = orient(poly, 1.0)
+
+    def wire(coords):
+        return Wire.make_polygon([Vector(x, y, z0) for x, y in list(coords)[:-1]], close=True)
+
+    face = Face(wire(poly.exterior.coords), [wire(r.coords) for r in poly.interiors])
+    return Solid.extrude(face, Vector(0, 0, z1 - z0))
+
+
+def extrude_geom(geom, z0: float, z1: float) -> list:
+    """Extrude any (Multi)Polygon; returns a list of solids."""
+    out = []
+    for g in getattr(geom, "geoms", [geom]):
+        if g.geom_type == "Polygon":
+            s = extrude_polygon(g, z0, z1)
+            if s is not None:
+                out.append(s)
+    return out
+
+
+def box(sx, sy, sz, center=(0, 0, 0), z_base=True):
+    """Box of size (sx, sy, sz); `center` is the XY center, z is the bottom if z_base."""
+    from build123d import Box, Pos
+
+    cx, cy, cz = center
+    b = Box(sx, sy, sz)
+    return Pos(cx, cy, cz + (sz / 2 if z_base else 0)) * b
+
+
+def cylinder(radius, height, center=(0, 0, 0)):
+    from build123d import Cylinder, Pos
+
+    return Pos(center[0], center[1], center[2] + height / 2) * Cylinder(radius, height)
+
+
+def sphere(radius, center=(0, 0, 0)):
+    from build123d import Pos, Sphere
+
+    return Pos(*center) * Sphere(radius)
+
+
+def cone(r_bottom, r_top, height, center=(0, 0, 0)):
+    from build123d import Cone, Pos
+
+    return Pos(center[0], center[1], center[2] + height / 2) * Cone(r_bottom, r_top, height)
+
+
+def rotated(shape, angle_deg: float, center=(0, 0)):
+    """Rotate a shape about the vertical axis through `center`."""
+    from build123d import Pos, Rot
+
+    return Pos(center[0], center[1], 0) * Rot(0, 0, angle_deg) * Pos(-center[0], -center[1], 0) * shape

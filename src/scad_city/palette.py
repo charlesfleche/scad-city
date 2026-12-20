@@ -1,0 +1,41 @@
+"""Shared colors (linear-ish 0-1 RGB) for the toy-diorama look: saturated pastels."""
+
+from __future__ import annotations
+
+
+def hex_color(h: str) -> tuple[float, float, float]:
+    h = h.lstrip("#")
+    return tuple(int(h[i : i + 2], 16) / 255 for i in (0, 2, 4))  # type: ignore[return-value]
+
+
+def shade(c, k: float):
+    """Multiply a color by k (clamped)."""
+    return tuple(min(1.0, max(0.0, v * k)) for v in c)
+
+
+GROUND_BASE = hex_color("#d8c79a")
+SOIL = hex_color("#8d6e4b")
+WATER = hex_color("#4aa3d8")
+WATER_DEEP = hex_color("#2f7fb5")
+ASPHALT = hex_color("#585d6b")
+SIDEWALK = hex_color("#c9c3b4")
+RAIL_BED = hex_color("#8b8478")
+RAIL = hex_color("#4a4a52")
+ROOF = hex_color("#6f6a66")
+TRUNK = hex_color("#7a5230")
+
+LANDUSE = {
+    "park": "#8fd16a", "garden": "#8fd16a", "grass": "#9ad77a", "recreation_ground": "#9ad77a",
+    "playground": "#b7e07a", "pitch": "#6cc070", "forest": "#5fb35f", "wood": "#5fb35f",
+    "village_green": "#8fd16a", "cemetery": "#9cc88a", "meadow": "#a5d982",
+    "parking": "#9a9ca8", "industrial": "#bfae9a", "railway": "#a39b8f", "retail": "#e9c4c4",
+    "commercial": "#e9d0c0", "residential": "#e6d9b8", "construction": "#d3b894",
+    "brownfield": "#c9b48a", "default": "#ddd2b0",
+}
+
+BRICK = ["#c4553a", "#b8452f", "#d0694a", "#a8503c", "#cf7f55", "#c0613f"]
+CREAM = ["#efdfb4", "#e8d3a0", "#f2e6c6", "#dcc79a"]
+PASTEL = ["#f2a7a0", "#9fd0e8", "#f5d68a", "#b7e0a8", "#d9b3e6", "#f4b98a"]
+INDUSTRIAL = ["#a85d45", "#8f9aa6", "#b9a68c", "#7d8a97"]
+STONE = ["#c8c0ae", "#bdb5a2", "#d2cab8"]
+LEAVES = ["#4fb85a", "#68c453", "#3fa66b", "#86cf4e", "#e0a43c"]
