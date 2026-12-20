@@ -7,6 +7,7 @@ Contents: [Selecting by hand](#selecting-by-hand-non-destructive) ·
 [Hand-added prims](#hand-added-prims-example-the-allez-up-silos) ·
 [Power lines and street furniture](#power-lines-and-street-furniture) · [More OSM objects](#more-osm-objects-props) ·
 [Life](#life-cars-trucks-people-squirrels-cats-boats-ducks-not-in-openstreetmap) · [Animated sun](#animated-sun-sunrise-to-sunset) ·
+[Cameras](#cameras) · [README figures](#readme-figures) ·
 [Another area](#another-area) · [Commands](#commands) · [USD structure](#usd-structure)
 
 ## Selecting by hand (non-destructive)
@@ -36,7 +37,7 @@ or deactivate prims in usdview and save the edit target (the selection layer). H
 too: an `Xform` with `custom token city:asset = "tree"` and a translate (points), or a `city:outline` /
 child `guide` mesh for polygons. Then `uvx ninja`: only what changed is rebuilt. `--keep-polygon`
 also writes `/World/boundary`, the polygon the diorama slab follows and the roads, ground, water and
-railway are clipped to. Re-running `import` only rewrites `osm.usda`; your selection layer stays.
+railway are clipped to. Re-running `import` only rewrites the OSM layer (`osm.usda` or `osm.usdc`); your selection layer stays.
 
 Tests (offline, a few seconds): `uv run pytest`.
 
@@ -100,7 +101,7 @@ standing in active water polygons (unless on a road/bridge corridor), leaves suc
 waterline at `water.WATER_LEVEL` (hulls reach ~0.12 m below it so they float instead of z-fighting with the foam / ripple slabs).
 `scad-city sheet` draws a water-level slab under `on_water` types.
 
-psc test block: ~580 cars, 14 trucks, ~230 people, ~40 squirrels, ~25 cats. Preview a type with `scad-city sheet car -n 24 --png x.png`.
+psc test block: ~580 cars, ~14 trucks, ~230 people, ~35 squirrels, ~25 cats on the ground, 10 boats, ~15 ducks on the canal (the whole area: ~1,500 cars, ~890 people, 7 boats, ~50 ducks). Preview a type with `scad-city sheet car -n 24 --png x.png`.
 **Life above ground** is baked into the residential building mesh (`assets/building_residential.py`, `life()` / `roof_cat()`), not
 generated as points: the facade code records a *perch* (`ctx.perches`: balcony floor at level k, top landing of each outside
 staircase, second front step) right where it models that balcony / landing / stoop, and a deterministic rng (keyed by the
@@ -123,10 +124,13 @@ sunrise 05:05 az 54, noon elevation 68 deg, sunset 20:46 az 306) and maps sunris
 - `sun.usda`: `over` prims of the scene's `DistantLight` (rotation, color from ~1900 K deep orange at the horizon to warm white
   ~5500 K at noon, intensity) and `DomeLight` (pink/purple at dawn and dusk, blue-white at noon), one time sample per frame;
 - `scene_animated.usda`: the root layer to open: sublayers `sun.usda` (strongest) over `scene.usda`, plus the time metadata
-  (a stage only reads the time metadata of its root layer, and `scene.usda` is left untouched).
+  (a stage only reads the time metadata of its root layer, and `scene.usda` is left untouched);
+- the same `sun.usda` carries the **lit windows**: see below.
 
 `uvx ninja` builds both, and `renders/sun_strip.png` (8 frames across the day, labeled with local time and sun angles; `scad-city sun-strip
-build/psc/scene/scene_animated.usda -o strip.png`). The 1800 frames are NOT rendered by default:
+build/psc/scene/scene_animated.usda -o strip.png`). The opt-in `uvx ninja sun_gif` (or `scad-city sun-preview --area psc [--frames 48]
+[-w 640] [--fps 12] [--camera /World/cameras/iso]`) renders 48 frames spread over the day into `renders/sun.gif`, a looping GIF kept under
+3 MB. The 1800 frames are NOT rendered by default:
 
 ```sh
 mkdir -p build/psc/renders/sun && /path/to/OpenUSD/bin/usdrecord --disableCameraLight --camera /World/cameras/iso -w 1280 \
@@ -136,6 +140,42 @@ ffmpeg -framerate 60 -i build/psc/renders/sun/frame.%04d.png -c:v libx264 -pix_f
 
 (`SCAD_CITY_USD_ROOT` / `usd_root` sets the USD build; `scad-city render` is for single frames: `--frames` needs usdrecord directly.)
 
+**Lit windows.** Every building variant writes, next to `/geo/mesh`, a second mesh `/geo/lit_windows`: about 40% of the window panes
+(seeded), one emissive warm material (`/geo/lit_window_mat`, UsdPreviewSurface), `visibility = invisible`, so `scene.usda` looks as if
+they did not exist. `scad-city sun` finds every such mesh in the scene (`lit_window_meshes` in the layer's `customLayerData`; 188 in `psc`) and
+writes a `visibility.timeSamples` for each one on its `render/geo/lit_windows` path: `inherited` while the sun is lower than 6 degrees
+(`LIT_ELEVATION` in `sun.py`), `invisible` otherwise. In `psc`: lit from frame 0 to 87, and from 1712 to 1799. To see it, render a frame near the end:
+
+```sh
+/path/to/OpenUSD/bin/usdrecord --disableCameraLight --camera /World/cameras/close_street --frames 1790 \
+  build/psc/scene/scene_animated.usda x.png
+```
+
+## Cameras
+
+`plan` computes the cameras from scene data only (`src/scad_city/cameras.py`) and `scene` writes them under `/World/cameras`;
+`uvx ninja` renders one PNG for each (`renders/scene_<name>.png`, the overview is `scene.png`):
+
+| camera | view |
+|---|---|
+| `iso` | overview, 3/4 view; the long axis of the boundary (minimum rotated rectangle) runs along the image width, fitted to building heights |
+| `top` | map view straight down, same orientation |
+| `canal` | eye 10 m over the water, looking along it, horizon in the upper third, the tallest waterside industrial building on one side |
+| `landmark` | the most church-like civic building and its surroundings |
+| `block` | mid-altitude oblique of the densest residential block |
+| `close` | oblique view about 100 m from the point of interest (church or park), 35 degrees down |
+| `close_street` | eye-level-ish view across the street with the densest group of poles and wires |
+
+`/World/backdrop` is a sky-colored wall and floor behind the table, so low cameras do not see an empty background. (The `close_street` render has a
+transparent sky; composite it on a color if you need one.)
+
+## README figures
+
+`examples/render_readme_figures.py psc [variants-church variants-residential override-nordelec]` renders the three illustrations of the README
+into `docs/images/` from the built scene, using throwaway root layers in `build/readme_figures/<area>/` (nothing in `build/<area>` or `scenes/` is
+edited): the variant grids switch the `variant` variant set of one `render` prim; the override figure builds the Nordelec from its OSM parameters
+in a scratch directory and re-points the `render` reference at it. The other README images are copies of the `uvx ninja` renders and contact
+sheets, downscaled to 1200 px wide and palette-quantized.
 ## Another area
 
 Every area has its own build dir, `build/<area>/` (`<area>` = the folder name in `scenes/`):
@@ -165,6 +205,7 @@ or copy `full.ninja` (it only sets `area = <name>`) and run `uvx ninja -f <copy>
 | `select --area NAME [--keep-polygon "lat,lon ..."] [--deactivate P...] [--activate P...] [--set P param=value]` | edit the selection layer `scenes/<area>/scene.usda` without touching other opinions |
 | `sun --area NAME [--date D] [--duration 30] [--fps 60]` | animated sun layer `sun.usda` + root `scene_animated.usda` (sunrise -> sunset, colors, intensity) |
 | `sun-strip STAGE -o PNG [--frames 8]` | render frames spread over the animation into one labeled contact strip |
+| `sun-preview [STAGE] [--area NAME] [-o GIF] [--frames 48] [-w 640] [--fps 12] [--camera CAM]` | render frames spread over the animation (one usdrecord run) into a looping GIF; `uvx ninja sun_gif` runs it |
 | `plan scenes/<area>/scene.usda [-o build/<area>/scene.ninja] [--depfile F]` | compose the layer, randomize params, write `build/<area>/params/**.json` and the inner ninja file |
 | `asset SPEC.json... (-o X.usda \| --outdir DIR)` | build assets (all variants) from param specs; run by ninja |
 | `library SPEC.json -o X.usda` | same as `asset`, for shared instanced libraries (trees, lamps, ...) |
@@ -195,10 +236,12 @@ scenes/<area>/scene.usda                     selection layer: sublayers osm, `ov
 build/<area>/assets/<type>/<key>.usda        interface layer: /<key> (kind = component) with a `variant`
                                       variant set (named variants: round, conifer_tall, ...); each variant
                                       payloads <key>.vN.usdc (N = variant index)
-build/<area>/assets/<type>/<key>.vN.usdc     geometry of variant N: /geo/mesh (vertex colors, no materials)
+build/<area>/assets/<type>/<key>.vN.usdc     geometry of variant N: /geo/mesh (vertex colors, no materials); buildings add
+                                             /geo/lit_windows (emissive material, invisible, switched on by sun.usda)
 build/<area>/scene/layers/<layer>.usda       overs on the OSM prims: <prim>/render references the asset
 build/<area>/scene/scene.usda                sublayers: generated layers (strongest), selection layer (-> osm);
-                                             /World/cameras/{iso,top,close}, lights, backdrop
+                                             /World/cameras/{iso,top,canal,landmark,block,close,close_street}, lights, backdrop
+build/<area>/scene/{sun,scene_animated}.usda animated sun (+ lit windows) and its root layer
 build/<area>/sheets/<type>.usda              contact sheet: /World/items/<label_variantname>, labels, cameras
 ```
 
@@ -206,8 +249,9 @@ build/<area>/sheets/<type>.usda              contact sheet: /World/items/<label_
   styles on the same ground shape. *instanced* (tree, street_lamp, bench): one shared library
   per type; every `render` prim references it (`instanceable`) and picks a variant by name.
   *aggregate* (ground, water, road, railway): one mesh for the whole layer.
-- **Scene layers**: ground, water, railway, roads, civic, industrial, commercial, residential,
-  vegetation, street_furniture. One USD layer each, so they can be muted/replaced independently.
+- **Scene layers**: ground, water, railway, roads, industrial, civic, commercial, residential,
+  vegetation, street_furniture, utilities, hv_lines, barriers, steps, leisure, vehicles, people, critters, boats,
+  garden_ground, gardens. One USD layer each, so they can be muted/replaced independently.
 - **Variants.** In usdview, select a tree's `render` prim and change its `variant` variant set: the
   geometry switches live. For a building, the variants share the same ground footprint.
 - **Metadata** (so a stage can rebuild itself): asset root prims carry

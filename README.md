@@ -6,17 +6,18 @@ A procedural toy-diorama city, built from OpenStreetMap and delivered as an [Ope
 
 *A street in the north of Pointe-Saint-Charles, Montreal, rendered from the generated USD scene with `usdrecord` (Storm).
 Everything in this picture comes from OpenStreetMap tags plus seeded procedural generators: no hand-modelled assets,
-no textures, vertex colors only.*
+no textures, vertex colors only (plus one emissive material for lit windows).*
 
 ## What this is
 
 `scad-city` downloads the OpenStreetMap data of a bounding box and turns it into a small 3D city: chunky buildings
 with windows, cornices and outside staircases, scalloped trees, roads with zebra crossings, utility poles with sagging
-wires, parked cars, pedestrians, cats. The target look is a toy diorama, **inspired by** the diorama style of the
+wires, parked cars, pedestrians, cats, and boats and ducks on the canal. The target look is a toy diorama, **inspired by** the diorama style of the
 game *The Legend of Zelda: Echoes of Wisdom* (see [`docs/MOODBOARD.md`](docs/MOODBOARD.md)). No game assets are used.
 
 The test area is the north of Pointe-Saint-Charles, a Montreal neighbourhood between the Lachine Canal and the CN
 railway: row-house streets, a church, the Nordelec building, big industrial sheds, a canal.
+The test block is about 960,000 triangles; the whole neighbourhood is about 3.9 million.
 
 ![The test block seen from the south-east: the canal, the Nordelec building, residential streets, industrial sheds](docs/images/psc-overview.png)
 
@@ -26,22 +27,40 @@ railway: row-house streets, a church, the Nordelec building, big industrial shed
   (a *selection layer*), and the geometry is built from the two. Deactivate a building, change its height, add a
   hand-made prim: one line of USD, and only what changed is rebuilt.
 - **Live variants.** Every asset carries a USD variant set with named variants (`conifer_tall`, `taxi`, `red_arched`...).
-  Switch one in `usdview` and the geometry changes immediately.
+  Switch one in `usdview` and the geometry changes immediately. A church or a triplex keeps its footprint and changes
+  its whole style:
+
+![The same church in eight variants, same camera, same footprint](docs/images/variants-church.png)
+
+![The same triplex in six variants: brick colors, stair types, siding and porches](docs/images/variants-residential.png)
+
+*Both grids are rendered inside the built scene, by switching the `variant` variant set of one `render` prim
+(`examples/render_readme_figures.py`).*
 - **Self-describing files.** Generated layers store the command and parameters that made them, so a file can rebuild
   itself (`scad-city regen`).
 - **Incremental builds** through a [ninja](https://ninja-build.org) graph generated per scene: one node per asset.
 - **Extensible.** An asset type is one Python class; external packages add types through an entry point.
-- **Scales.** The same pipeline builds the 3-block test area and the whole neighbourhood (about 3,500 houses, 9,000
-  trees).
+- **Scales.** The same pipeline builds the 3-block test area and the whole neighbourhood (about 1,000 houses, 2,250
+  trees, 1,060 road segments, 3.9 M triangles).
 
 ![The whole of north Pointe-Saint-Charles, canal to railway, seen from above](docs/images/psc-full-top.png)
 
 ## Gallery
 
+The scene cameras are chosen automatically from the scene data (boundary, building heights, water, churches), so each
+area gets its own overview, canal, landmark and block shots.
+
 | | |
 |---|---|
-| ![A park with a playground, brick buildings, a street with poles, wires and cars](docs/images/psc-park-church.png) | ![A residential street, close view, with crosswalks, lamps and trees](docs/images/psc-street.png) |
-| Park, playground, brick buildings, utility poles and wires. | Triplexes with balconies and stairs, street lamps, crossings, a stop sign. |
+| ![The Lachine Canal seen from the water: a motor boat, ducks, the Nordelec building and brick buildings along the quay](docs/images/scene-canal.png) | ![A mid-altitude view of one block: roofs with AC units and skylights, back gardens, the canal with boats](docs/images/scene-block.png) |
+| `scene_canal`: eye 10 m over the water, looking along the canal. Boats and ducks are placed on the water polygons. | `scene_block`: the densest residential block from above: rooftop variety, back gardens, the canal. |
+| ![A large stone church with a copper roof in the middle of the full neighbourhood](docs/images/scene-landmark.png) | ![A park with a playground, brick buildings, a street with poles, wires and cars](docs/images/psc-park-church.png) |
+| `scene_landmark` (full area): the most church-like civic building and its surroundings. | Park, playground, brick buildings, utility poles and wires. |
+| ![A residential street, close view, with crosswalks, lamps and trees](docs/images/psc-street.png) | ![A street of the full neighbourhood with people walking dogs, parked cars, traffic lights and outside staircases](docs/images/hero-street.png) |
+| Triplexes with balconies and stairs, street lamps, crossings, a stop sign, service wires to the facades. | The same street camera in the full area. |
+
+People and cats are also placed above ground: on balconies, stair landings, front steps and flat roofs. They are part
+of each building variant's mesh, so they follow variant switches.
 
 Contact sheets (`scad-city sheet TYPE`) show random draws of one asset type side by side, used to design each type:
 
@@ -51,13 +70,19 @@ Contact sheets (`scad-city sheet TYPE`) show random draws of one asset type side
 | `building_residential` | `building_civic`: church variants |
 | ![Trees](docs/images/sheet-trees.png) | ![Post boxes](docs/images/sheet-post-boxes.png) |
 | `tree`: round, birch, conifer, autumn maple | `post_box`: street furniture, three named variants |
-| ![Cats](docs/images/sheet-cats.png) | |
-| `cat`: six named poses and colors | |
+| ![Cats](docs/images/sheet-cats.png) | ![Boats](docs/images/sheet-boats.png) |
+| `cat`: six named poses and colors | `boat`: kayaks, canoe, pedal boat, motorboat, cruisers (water slab not drawn) |
 
 The scene also has an animated sun that follows the real solar path of the area. Eight frames between sunrise and
-sunset on the summer solstice:
+sunset on the summer solstice (`uvx ninja` renders this strip; `uvx ninja sun_gif` renders the GIF below):
 
 ![Eight frames of the scene from 05:05 (pink dawn) to 20:46 (orange sunset)](docs/images/psc-sun-strip.png)
+
+![Animated GIF: the test block from sunrise to sunset, the light color and angle change](docs/images/sun.gif)
+
+When the sun is lower than 6 degrees, the windows of buildings light up (a street at about 20:40, frame 1790 of 1,800):
+
+![A street at dusk: warm lit windows in brick triplexes under a pink sky](docs/images/dusk-lit-windows.png)
 
 ## How it works
 
@@ -167,6 +192,16 @@ over "World" {
 `active = false` removes a prim and its generated geometry. The `selectedBy` tag tells `select --keep-polygon`
 which deactivations it owns, so manual choices survive a new polygon.
 
+The Nordelec override changes more than the height. The generator reads `city:levels`: with the 4 levels and 12.8 m of
+OSM it builds a plain metal-clad shed. With 8 levels it picks its `heritage_brick` style (the rule is
+`levels >= 5` or walls of 20 m or more), a red brick mill with a grid of tall windows. The same render camera, before
+and after:
+
+![The Nordelec building as a grey shed from the OSM tags (4 levels, 12.8 m), and as an eight-level brick mill after the selection layer override (8 levels, 33.6 m)](docs/images/override-nordelec.png)
+
+*Left: the OSM layer alone. Right: the same prim with the two opinions of the selection layer. The "before" asset is
+built from the OSM parameters in a scratch directory by `examples/render_readme_figures.py`.*
+
 ### 3. The scene: a sublayer stack
 
 `build/psc/scene/scene.usda` is assembled by `scad-city scene`. Generated layers are strongest, the selection layer
@@ -182,17 +217,23 @@ which deactivations it owns, so manual choices survive a new polygon.
         ...
         @./layers/residential.usda@,
         @./layers/vegetation.usda@,
+        ...
         @./layers/vehicles.usda@,
         @./layers/people.usda@,
         @./layers/critters.usda@,
+        @./layers/boats.usda@,
+        @./layers/garden_ground.usda@,
+        @./layers/gardens.usda@,
         @../../../scenes/psc/scene.usda@
     ]
     upAxis = "Z"
 )
-def Xform "World" { def Scope "cameras" { ... } def "lights" { def DistantLight "sun" ... } ... }
+def Xform "World" { def Scope "cameras" { ... } def "lights" { def DistantLight "sun" ... } def Xform "backdrop" ... }
 ```
 
 One layer per asset type: mute `vehicles.usda` and the cars are gone, replace `roads.usda` and only roads change.
+The cameras (`iso`, `top`, `close`, `close_street`, `canal`, `landmark`, `block`) are computed from the scene data at
+plan time and written into this file.
 
 ### 4. An asset interface with a variant set
 
@@ -216,7 +257,7 @@ def Xform "rel_5182708" (
     variantSet "variant" = {
         "brick_mill_heritage" {
             def Xform "geo" (
-                customData = { dictionary scad_city = { int index = 0  int triangles = 17792 ... } }
+                customData = { dictionary scad_city = { int index = 0  int triangles = 17481 ... } }
                 prepend payload = @./rel_5182708.v0.usdc@
             ) {}
         }
@@ -249,7 +290,7 @@ over "rel_5182708" {
 
 over "node_2401023344" {
     def Xform "render" (
-        instanceable = true                                              # 6,000 trees share one prototype
+        instanceable = true                                              # the 482 trees of this layer share one prototype
         add references = @../../assets/tree/tree.usda@
         variants = { string variant = "round_large" }
         customData = { dictionary scad_city = { dictionary params = { double angle = 157.53  double scale = 0.9 ... } } }
@@ -264,7 +305,7 @@ over "node_2401023344" {
 Instancing keeps the memory and triangle cost of trees, cars and street furniture flat. You can force a variant
 from the selection layer (`select --set node_10 variant=conifer_tall`), which becomes `city:variant` on the OSM prim.
 
-### 6. The sun: time samples on the lights
+### 6. The sun: time samples on the lights, and lit windows
 
 `scad-city sun` writes `build/psc/scene/sun.usda`, an `over` on the scene's lights with one sample per frame
 (1,800 frames, 60 fps, real sunrise to sunset on 2026-06-21 at the area's latitude):
@@ -293,6 +334,23 @@ over "World" { over "lights" {
 `build/psc/scene/scene_animated.usda` is the root to open: it sublayers `sun.usda` over `scene.usda` and carries the
 time metadata. `scene.usda` is untouched, so the static scene still works.
 
+Buildings also carry a `lit_windows` mesh (about 40% of the panes, one warm emissive material), invisible by default.
+`sun.usda` switches it on while the sun is lower than 6 degrees, one `over` per building (188 in `psc`):
+
+```usda
+over "industrial" { over "way_342408796" { over "render" { over "geo" {
+    over "lit_windows" {
+        token visibility.timeSamples = {
+            0:    "inherited",       # dawn: windows lit
+            88:   "invisible",       # sun above 6 degrees
+            1712: "inherited",       # dusk: windows lit again
+        }
+    }
+} } } }
+```
+
+The warm material of this mesh is the only material in the scene; everything else is vertex colors.
+
 ## Quick start
 
 Requirements: [`uv`](https://docs.astral.sh/uv/). `uvx ninja` runs ninja without installing it. To render PNGs you also
@@ -308,9 +366,18 @@ uvx ninja
 ```
 
 `uvx ninja` runs `uv sync`, `scad-city plan`, then one build step per asset, layer, contact sheet and render. Results,
-in `build/psc/`: `scene/scene.usda` (open it in `usdview`), `renders/scene.png`, `renders/scene_top.png`,
-`renders/scene_close.png`, `renders/scene_close_street.png`, `renders/sun_strip.png`, `renders/selection.png`,
-`sheets/<type>.png`, `stats.txt`. Run it again after any change: only what changed is rebuilt.
+in `build/psc/`: `scene/scene.usda` (open it in `usdview`), `scene/scene_animated.usda` (the same with the moving sun),
+`renders/scene.png`, `renders/scene_top.png`, `renders/scene_close.png`, `renders/scene_close_street.png`,
+`renders/scene_canal.png`, `renders/scene_landmark.png`, `renders/scene_block.png`, `renders/sun_strip.png`,
+`renders/selection.png`, `sheets/<type>.png`, `stats.txt` (triangles per layer: about 960,000 for `psc`). Run it again
+after any change: only what changed is rebuilt. The first build takes a few minutes.
+
+The sun GIF is opt-in, because it renders 48 frames:
+
+```sh
+uvx ninja sun_gif          # -> build/psc/renders/sun.gif (under 3 MB, 640 px wide)
+uv run scad-city sun-preview --area psc --frames 24 -w 480    # the same command, with other settings
+```
 
 The raw OSM cache `build/osm/` is not committed. To use the committed scenes you need it only to re-import;
 `scad-city download` (below) fetches it again.
@@ -338,17 +405,20 @@ after `uv run scad-city plan scenes/NAME/scene.usda`, or copy `full.ninja` (it o
 
 ### The whole neighbourhood
 
-The polygon follows the north wall of the Lachine Canal (the water is part of the diorama), the CN railway and Autoroute 15. Expect about 3,500 residential
-buildings, 9,000 trees and 4,500 road segments: a big build. Check the triangle budget afterwards with
-`uv run scad-city stats build/psc-full/scene/scene.usda`.
+The polygon follows the Lachine Canal (the water is part of the diorama, with its boats and ducks), the CN railway
+and Autoroute 15. The downloaded box holds about 3,500 residential buildings, 8,700 trees and 4,500 road segments;
+the polygon keeps about 1,000 buildings, 2,250 trees and 1,060 road segments, around 3.9 million triangles
+(`stats.txt`, or `uv run scad-city stats build/psc-full/scene/scene.usda`). Rough times on a 24-thread desktop:
+import 4-5 minutes, select about 1 minute, `uvx ninja -f full.ninja` about 7 minutes. The full scene is meant to be
+looked at in pieces: the 3.9 M triangles are above the budget of the test block (see [`docs/DESIGN.md`](docs/DESIGN.md)).
 
 ```sh
 uv run scad-city download --area psc-full --bbox 45.4745,-73.5760,45.4925,-73.5440   # ~36 MB cache, about a minute
-uv run scad-city import --area psc-full      # -> scenes/psc-full/osm.usdc
+uv run scad-city import --area psc-full      # -> scenes/psc-full/osm.usdc (4-5 min)
 
 uv run scad-city select --area psc-full --keep-polygon "45.47676,-73.57742 45.48416,-73.56845 45.48507,-73.56709 45.48535,-73.56637 45.48700,-73.56359 45.48729,-73.56394 45.48798,-73.56270 45.48822,-73.56168 45.49135,-73.55594 45.49105,-73.55532 45.49067,-73.55496 45.49031,-73.55480 45.48929,-73.55505 45.49056,-73.55675 45.48710,-73.55640 45.48440,-73.55670 45.48230,-73.55790 45.48060,-73.56020 45.47720,-73.56600 45.47630,-73.57010 45.47590,-73.57550 45.47621,-73.57550 45.47650,-73.57686 45.47597,-73.57742"
 
-uvx ninja -f full.ninja                      # -> build/psc-full/
+uvx ninja -f full.ninja                      # -> build/psc-full/ (about 7 min)
 ```
 
 ### Edit the selection
@@ -362,7 +432,8 @@ uvx ninja                                                           # rebuilds o
 ```
 
 Or edit `scenes/psc/scene.usda` in a text editor, or deactivate prims in `usdview` and save the edit target. More in
-[`docs/REFERENCE.md`](docs/REFERENCE.md#selecting-by-hand-non-destructive).
+[`docs/REFERENCE.md`](docs/REFERENCE.md#selecting-by-hand-non-destructive). The Nordelec override above is the
+`--set rel_5182708 levels=8` line: it also changes the generated style, as the before/after figure shows.
 
 ### Switch a variant live
 
@@ -400,24 +471,36 @@ The development loop is `scad-city sheet TYPE -n 12 --seed 1 --png x.png`, look,
 
 | file | content |
 |---|---|
-| [`docs/REFERENCE.md`](docs/REFERENCE.md) | all commands, selecting by hand, hand-added prims, the list of props and life types with their variants, animated sun details, USD layout |
+| [`docs/REFERENCE.md`](docs/REFERENCE.md) | all commands, selecting by hand, hand-added prims, the list of props and life types with their variants, animated sun and lit windows, USD layout |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | pipeline, non-destructive workflow, asset plugin interface, triangle budget |
 | [`docs/ADDING_AN_ASSET_TYPE.md`](docs/ADDING_AN_ASSET_TYPE.md) | write your own asset type or plugin |
 | [`docs/MOODBOARD.md`](docs/MOODBOARD.md) | the visual style and how it is translated to Pointe-Saint-Charles data |
 
 `scad-city --help` lists the commands; each has its own `--help`. Offline tests: `uv run pytest`.
 
+The README figures are reproducible: `uv run --no-sync python examples/render_readme_figures.py psc` renders
+`variants-church`, `variants-residential` and `override-nordelec` into `docs/images/` from the built `psc` scene.
+The other images are `build/<area>/renders/*.png` and `sheets/*.png` of `uvx ninja` (and of `uvx ninja -f full.ninja`),
+downscaled to 1200 px and palette-quantized.
+
 ## Limitations / known gaps
 
 - **Shadows:** the scene has a shadow-casting sun, but `usdrecord` (Storm) does not render those shadows, so the PNGs
   are unshadowed.
-- **Corner buildings** get dressed windows and wrapping shopfronts on their second street side, but doors and outside stairs stay on the main front; industrial and civic buildings have one street front.
-- **Service drops** go to the nearest building facade within 25 m of a pole, one per building: no drops across
-  back lanes to the far row, and `select --deactivate <pole>` does not remove the pole's drops.
-- **Cats and people are ground-level only** (placed as points, no height): none on balconies, roofs or fences.
+- **Corner buildings** get dressed windows and wrapping shopfronts on their second street side, but doors and outside
+  stairs stay on the main front. Industrial and civic buildings have one street front.
+- **Party-wall faces:** walls shared by attached buildings are still modelled on both sides. They are hidden triangles that could be dropped to save budget.
+- **Service drops** go to the nearest building facade within 25 m of a pole, one per building: no drops across back
+  lanes to the far row, and `select --deactivate <pole>` removes the pole's spans but not its service drops.
+- **People and cats on buildings** (balconies, stair landings, steps, flat roofs) are baked into the building mesh:
+  they cannot be deactivated one by one. Ground-level people, cats and squirrels are separate prims. No squirrels on
+  roofs, no cats on back fences.
+- **Boats and ducks** are placed on the water polygons only; they do not move.
+- **Lit windows** are a visibility switch per building (dusk/dawn); there are no street lights that turn on.
 - **Data accuracy is OSM's.** Missing levels, heights, names or whole buildings show up as such; generated props
-  (poles, parked cars, trees, backyards) are plausible, not surveyed.
-- Builds of the full area are large; the 1,800 sun frames are not rendered by default.
+  (poles, parked cars, trees, backyards, boats) are plausible, not surveyed.
+- **Size:** the full area is about 3.9 M triangles and takes a while to build. The 1,800 sun frames are not rendered
+  by default; `ninja sun_gif` renders 48 of them.
 
 ## Credits and licenses
 

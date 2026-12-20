@@ -5,6 +5,9 @@ Target look: toy-like diorama (in the spirit of top-down 3/4 "Echoes of Wisdom"
 style): chunky shapes, saturated pastel vertex colors, no textures.
 Target budget: the test block must fit a Nintendo Switch 2: up to ~2M triangles (shadows are fine),
 ~500-5000 triangles per building, up to ~800 per tree, 100-800 per street furniture piece.
+Current numbers (`stats.txt`): `psc` about 0.96M triangles (residential 242k, vegetation 227k, vehicles 128k);
+`psc-full` about 3.9M (residential 1.34M, vegetation 1.05M). Buried and hidden faces are dropped (`trim.py`: no wall
+bottoms or parapet tops, flat decals instead of thin slabs, no hidden caps); instanced types share one mesh per variant.
 
 ## Pipeline
 
@@ -50,7 +53,8 @@ No 3D asset is committed. Everything under `build/` is generated.
    and the clip polygon of aggregates; without it the downloaded bbox is used.
 3. **plan** composes the selection layer and builds from the active prims with a known `city:asset`.
    Point props (instanced types) inside an active water polygon are skipped, unless they lie on an active
-   road/path corridor (bridge decks); see `drop_in_water`. A `city:variant` attribute forces a variant. Polygon/line prims are read in world coordinates
+   road/path corridor (bridge decks); see `drop_in_water`. Types with `on_water = True` (`boat`, `duck`) are exempt: they
+   are generated on water polygons instead. A `city:variant` attribute forces a variant. Polygon/line prims are read in world coordinates
    (keep their Xform identity); a point's position is its Xform translate.
 4. **Final scene** `build/<area>/scene/scene.usda` sublayers the generated layers (strongest) then the
    selection layer (relative path, which pulls osm in): OSM prims stay (inactive stay inactive, so
@@ -118,7 +122,12 @@ Built-in types (initial scope):
 `building_residential` (Montreal plex: brick, flat roof, cornice, front balconies and
 exterior stairs), `building_commercial`, `building_industrial` (big brick boxes,
 sawtooth/flat roofs), `building_civic` (church: nave + gable roof + steeple),
-`tree`, `street_lamp`, `bench`.
+`tree`, `street_lamp`, `bench`. Later additions: street furniture, power lines and service drops, barriers, steps,
+playground and leisure objects, gardens, cars, trucks, people, squirrels, cats, boats and ducks. `scad-city assets list`
+gives the current list in matching order.
+
+Buildings (`building.py`) also record *perches* (balcony floors, stair landings, steps, flat roofs) where the residential
+generator puts a few people and cats into the building mesh, and a `lit_windows` mesh (see below).
 
 ## Plan / randomness
 
@@ -144,6 +153,10 @@ build/<area>/scene/scene.usda                  # sublayers: generated layers, se
 Render prims (`/World/<layer>/<name>/render`, aggregates: `/World/<layer>/render`) reference the asset,
 set the `variant` selection (a name) chosen at plan time and (instanced types) are `instanceable`; they carry `customData["scad_city"]`
 with the OSM id and params. Footprint types are batched, several assets per ninja edge.
+
+Buildings add a second mesh, `/geo/lit_windows`: some window panes (about 40%) as an emissive, `invisible` mesh with one
+`UsdPreviewSurface` material, the only material in the scene. `sun.py` writes `visibility.timeSamples` for it into
+`sun.usda` (visible while the sun is below 6 degrees). Static renders never show it.
 
 Metadata (so stages can be regenerated from themselves):
 - Asset root prim `customData["scad_city"] = {type, key, params, seed, version}`,
@@ -180,4 +193,6 @@ calls `usdrecord` (Storm by default). The OSM shapes are purpose `guide`, not re
 `usd_root` in `.scad-city.local.toml` (git-ignored), `usdrecord` on `PATH`.
 It sets `PATH`, `PYTHONPATH` (`lib/python3.*/site-packages`) and `LD_LIBRARY_PATH` from
 the USD root. If no usdrecord is found it prints a warning and exits 0 without output.
-Scene camera: elevated 3/4 view (~50° down), long lens, like a diorama.
+Scene cameras are computed at plan time from the data (`cameras.py`): `iso` (3/4 view, long lens, like a diorama, long
+axis of the boundary along the image width), `top`, `canal`, `landmark`, `block`, `close`, `close_street`. See
+`docs/REFERENCE.md#cameras`. `sun-strip` and `sun-preview` render the animated sun: a labeled 8-frame strip and a GIF.
