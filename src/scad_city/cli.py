@@ -86,6 +86,17 @@ def download(area, bbox, force):
     click.echo(f"{cache}: {c['node']} nodes, {c['way']} ways, {c['relation']} relations ({c['tagged']} tagged), {meta['query_mode']} query")
 
 
+@main.command()
+@click.option("--pbf", "pbf_file", default="build/osm/pbf/quebec-latest.osm.pbf", show_default=True, type=click.Path(exists=True))
+@click.option("--area", default="montreal", show_default=True, help="Writes build/osm/<area>/<tile>.json and build/osm/<area>.meta.json")
+def extract(pbf_file, area):
+    """Cut a Geofabrik PBF into one Overpass-format JSON file per 1 km island tile."""
+    from . import pbf
+
+    m = pbf.extract(pbf_file, Path("build/osm") / area, Path("build/osm") / f"{area}.meta.json")
+    click.echo(f"{m['tiles']} tiles, {m['bytes'] / 1e6:.0f} MB, {m['unique']} unique elements")
+
+
 @main.command("import")
 @click.option("--area", required=True, help="Area name: scenes/<area>/osm.usda, cache build/osm/<area>.json")
 @click.option("--bbox", default=None, help="south,west,north,east (only to download a missing cache)")
@@ -139,7 +150,9 @@ def analyze(area, json_out, top):
     from . import analyze as an
     from . import osm
 
-    data = osm.load_cache(area)
+    from . import pbf
+
+    data = osm.load_cache(area) or pbf.load_tiles(area)  # a tile folder (extract) when there is no single file
     if data is None:
         raise click.ClickException(f"no cache build/osm/{area}.json: run `scad-city download --area {area} --bbox ...`")
     r = an.analyze(data)
