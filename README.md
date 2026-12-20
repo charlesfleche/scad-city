@@ -4,7 +4,7 @@ A procedural toy-diorama city, built from OpenStreetMap and delivered as an [Ope
 
 ![A residential street of Pointe-Saint-Charles: brick triplexes with outside staircases, trees, cars, people, poles and wires](docs/images/hero-street.png)
 
-*Rue in the north of Pointe-Saint-Charles, Montreal, rendered from the generated USD scene with `usdrecord` (Storm).
+*A street in the north of Pointe-Saint-Charles, Montreal, rendered from the generated USD scene with `usdrecord` (Storm).
 Everything in this picture comes from OpenStreetMap tags plus seeded procedural generators: no hand-modelled assets,
 no textures, vertex colors only.*
 
