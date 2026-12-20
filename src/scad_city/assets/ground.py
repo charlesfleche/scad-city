@@ -87,13 +87,24 @@ class Ground(AssetType):
         parts = [Part(s, hex_color(SOIL)) for s in extrude_geom(ext, -d, CANAL_BED)]
         parts += [Part(s, hex_color(SOIL)) for s in extrude_geom(land, CANAL_BED, -0.4)]
         parts += [Part(s, hex_color(TOPSOIL)) for s in extrude_geom(land, -0.4, 0)]
+        # Height stack (m): slab top 0.00 < landuse 0.02 (residential/industrial...) / 0.04 (parks) / 0.06
+        # (parking, pitch, playground) < paths 0.08 < asphalt 0.10 < markings 0.12 < sidewalks 0.22 (road.py).
+        # Landuse polygons never overlap: each class is clipped by the higher-priority ones.
+        by_class: dict[str, list] = {}
         for sh in shapes:
             cls = sh["params"].get("landuse", "default")
-            prio = PRIORITY.get(cls, 3 if cls in ("parking", "pitch", "playground") else 2)
             poly = rings_to_polygon(sh["rings"])
             poly = (poly if poly.is_valid else poly.buffer(0)).intersection(land)
+            if not poly.is_empty:
+                by_class.setdefault(cls, []).append(poly)
+        prio_of = lambda c: PRIORITY.get(c, 3 if c in ("parking", "pitch", "playground") else 2)
+        occupied = None
+        for cls in sorted(by_class, key=lambda c: (-prio_of(c), c)):
+            geom = unary_union(by_class[cls]).buffer(0)
+            vis = geom if occupied is None else geom.difference(occupied)
+            occupied = geom if occupied is None else occupied.union(geom)
             hexc = LANDUSE_COLORS.get(cls, LANDUSE_COLORS["default"])
-            for s in extrude_geom(poly, 0, 0.012 * prio):
+            for s in extrude_geom(vis, 0, 0.02 * prio_of(cls)):
                 parts.append(Part(s, hex_color(hexc)))
         return parts
 

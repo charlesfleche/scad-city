@@ -3,8 +3,8 @@
 Procedural 3D city blocks from OpenStreetMap, assembled as an OpenUSD scene.
 Target look: toy-like diorama (in the spirit of top-down 3/4 "Echoes of Wisdom"
 style): chunky shapes, saturated pastel vertex colors, no textures.
-Target budget: a scene that could fit a Nintendo Switch: aim < 300k triangles
-for the test block, ~200-2000 triangles per building, ~150-400 per tree.
+Target budget: the test block must fit a Nintendo Switch 2: up to ~2M triangles (shadows are fine),
+~500-5000 triangles per building, up to ~800 per tree, 100-800 per street furniture piece.
 
 ## Pipeline
 
@@ -108,7 +108,7 @@ class AssetType:
 - First-match wins in registry order; an OSM element is handled by at most one type.
 - Plugins: external packages register more types in the `scad_city.assets` entry point group
   (appended after the built-ins). See `docs/ADDING_AN_ASSET_TYPE.md` and
-  `examples/scad-city-mailbox/`.
+  `examples/scad-city-newsbox/`.
 
 Built-in types (initial scope):
 `ground` (landuse/leisure/parking polygons + base plane), `water` (canal),
@@ -148,6 +148,20 @@ Metadata (so stages can be regenerated from themselves):
   each variant's params on `/<key>/geo` (`customData["scad_city"]` with `index` and `name`).
 - Every generated layer: `customLayerData["scad_city"] = {command: [...argv], params, seed}`.
 - `scad-city regen <file.usda>` and `scad-city sheet --update <file.usda>` rebuild from that metadata.
+
+## Ground height stack
+
+No two surfaces share a height inside the same area (that z-fights): slab top 0.00, landuse 0.02 (residential,
+industrial...) / 0.04 (parks) / 0.06 (parking, pitch, playground), parking aisles 0.07, footpaths and
+cycleways 0.08, asphalt 0.10, zebra stripes 0.12, sidewalks 0.22 (vertical curbs). Landuse polygons are clipped
+against the higher-priority ones with shapely, paths against cycleways, aisles / paths against roads and sidewalks.
+
+## Utilities
+
+`utility_pole` (instanced) and `power_line` (aggregate) share the layer `utilities`. `fetch` generates poles
+along streets/alleys with `run` (the road) and `idx` (order); `power_line.generate` joins consecutive poles into
+span prims whose polyline holds the two pole positions and `angle_a/angle_b` (crossarm axes); the wires are
+rebuilt from the constants `WIRES` (attachment points) and `POLE_H` in `assets/utilities.py`.
 
 ## Contact sheets
 

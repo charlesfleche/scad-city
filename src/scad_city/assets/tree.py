@@ -5,7 +5,9 @@ from __future__ import annotations
 from shapely.geometry import Point
 from shapely.geometry import Polygon
 
-from ..mesh import cone, cylinder, sphere
+import math
+
+from ..mesh import Model
 from ..palette import TRUNK, hex_color, shade
 from ..util import make_rng
 from .base import AssetType, Param, Part, Shape
@@ -23,8 +25,8 @@ class Tree(AssetType):
     variant_count = 8
     guide_color = "#2f9e44"
     guide_radius = 3.0
-    tolerance = 0.9
-    angular = 1.7
+    tolerance = 0.5
+    angular = 1.0
     params = [
         Param("height", float, 8.5, "Total tree height (m)", range=(7.0, 11.0)),
         Param("shape", str, "round", "Canopy shape", choices=["round", "round", "cone"]),
@@ -51,27 +53,53 @@ class Tree(AssetType):
         ("round", ["#44a860", "#70c85a", "#a5dc5c"], 1.1),
         ("cone", ["#256f48", "#34915a", "#52b46c"], 1.3),
     ]
+    BARE_BRANCHES = {0, 1, 5, 6}  # these variants show branches under the canopy
 
     def build(self, params, variant, rng):
         style, cols, k = self.STYLES[variant % len(self.STYLES)]
         cols = [hex_color(c) for c in cols]
         h = params["height"] * k * rng.uniform(0.95, 1.05)
-        parts = [Part(cylinder(0.3 + h * 0.012, h * 0.45), TRUNK)]
+        m = Model()
+        tr = 0.3 + h * 0.012
+        bark, bark_dark = TRUNK, shade(TRUNK, 0.8)
+        m.cyl(bark_dark, 0, 0, tr * 1.5, tr * 1.1, 0, 0.35, n=8, top=False)  # root flare
         if style == "cone":
-            for i, (rb, z, ch) in enumerate([(0.34, 0.18, 0.4), (0.26, 0.42, 0.36), (0.17, 0.66, 0.34)]):
-                parts.append(Part(cone(h * rb, 0.05, h * ch, (0, 0, h * z)), cols[i]))
+            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.6, 0.3, h * 0.55, n=8)
+            tiers = 6
+            for i in range(tiers):
+                f = i / (tiers - 1)
+                z0 = h * (0.16 + 0.62 * f)
+                rb = h * 0.34 * (1 - 0.78 * f) + 0.3
+                col = cols[min(2, int(f * 3))]
+                m.cyl(col, 0, 0, rb, rb * 0.55, z0, z0 + h * 0.2, n=10, bottom=True)
+                m.cyl(shade(col, 0.85), 0, 0, rb * 0.55, 0.02, z0 + h * 0.2, z0 + h * 0.2 + h * 0.07, n=10)
         elif style == "column":
-            r = h * 0.25
-            for i, z in enumerate([0.32, 0.55, 0.78]):
-                parts.append(Part(sphere(r * (1.1 - 0.17 * i), (0, 0, h * z)), cols[i]))
+            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.6, 0.3, h * 0.4, n=8)
+            r = h * 0.24
+            for i in range(6):
+                f = i / 5
+                m.blob(cols[min(2, int(f * 3))], (rng.uniform(-0.2, 0.2), rng.uniform(-0.2, 0.2), h * (0.3 + 0.13 * i)),
+                       r * (1.05 - 0.38 * f), n=8, rings=4, rng=rng, jitter=0.1)
         else:
+            trunk_top = h * 0.55
+            m.cyl(bark, 0, 0, tr * 1.1, tr * 0.7, 0.3, trunk_top, n=8)
             r = h * 0.3
-            zc = h * 0.62
-            parts.append(Part(sphere(r, (0, 0, zc - r * 0.25)), cols[0]))
-            parts.append(Part(sphere(r * 0.8, (r * 0.55, r * 0.3, zc + r * 0.1)), cols[1]))
-            parts.append(Part(sphere(r * 0.75, (-r * 0.45, -r * 0.3, zc + r * 0.25)), cols[1]))
-            parts.append(Part(sphere(r * 0.65, (0, 0, zc + r * 0.65)), cols[2]))
-        return parts
+            zc = h * 0.64
+            nb = 4 if variant in self.BARE_BRANCHES else 3
+            for i in range(nb):  # branches fanning out under the canopy
+                a = i * 2 * math.pi / nb + rng.uniform(0, 1)
+                ex, ey = math.cos(a) * r * 0.75, math.sin(a) * r * 0.75
+                m.tube(bark, (0, 0, trunk_top * 0.82), (ex, ey, zc - r * 0.2), tr * 0.55, tr * 0.3, n=5)
+                if variant in self.BARE_BRANCHES:
+                    m.tube(bark, (ex * 0.7, ey * 0.7, trunk_top * 0.95), (ex * 1.15, ey * 1.15, zc + r * 0.1), tr * 0.28,
+                           tr * 0.15, n=4)
+            blobs = [(0, 0, zc - r * 0.25, 1.0, 0), (0.55, 0.3, zc + r * 0.1, 0.8, 1), (-0.45, -0.3, zc + r * 0.25, 0.75, 1),
+                     (0.1, -0.6, zc, 0.72, 0), (-0.55, 0.45, zc - r * 0.05, 0.7, 1), (0.0, 0.0, zc + r * 0.7, 0.68, 2),
+                     (0.5, -0.35, zc + r * 0.55, 0.55, 2), (-0.3, 0.1, zc - r * 0.55, 0.6, 0)]
+            for bx, by, bz, bk, ci in blobs:
+                m.blob(cols[ci], (bx * r * 0.9, by * r * 0.9, bz), r * bk, r * bk, r * bk * 0.85, n=9, rings=4,
+                       rng=rng, jitter=0.1, color_top=cols[min(2, ci + 1)])
+        return m.parts()
 
     def generate(self, shapes_by_asset, seed):
         """Scatter trees in parks as sparse clumps (deterministic, >= MIN_DIST apart, off roads/paths)."""

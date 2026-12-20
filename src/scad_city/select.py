@@ -126,7 +126,10 @@ def _inside(shape, region: Polygon) -> bool:
         poly = Polygon(shape.rings[0], shape.rings[1:])
         poly = poly if poly.is_valid else poly.buffer(0)
         return region.buffer(FOOTPRINT_TOLERANCE).contains(poly) if t.kind == "footprint" else region.intersects(poly)
-    return region.intersects(LineString(shape.rings[0]))
+    line = LineString(shape.rings[0])
+    if shape.asset == "power_line":  # a span is kept only when both of its poles are
+        return region.contains(line)
+    return region.intersects(line)
 
 
 def keep_polygon(stage: Usd.Stage, text: str) -> list[str]:
@@ -148,6 +151,8 @@ def keep_polygon(stage: Usd.Stage, text: str) -> list[str]:
         spec = _spec(layer, s.prim)
         if spec is not None and "active" in spec.ListInfoKeys():
             continue  # manual decision: keep it
+        if spec is not None and spec.specifier == Sdf.SpecifierDef:
+            continue  # hand-added prim (defined in this layer): the polygon never removes it
         _set_active(stage, Sdf.Path(s.prim), False, POLYGON)
         out_n += 1
     write_boundary(stage, ring)
@@ -222,6 +227,22 @@ def set_param(stage: Usd.Stage, ref: str, assignment: str) -> str:
     return f"{path}: city:{name} = {value!r}{note}"
 
 
+def _spans_of_pole(stage: Usd.Stage, pole: Sdf.Path) -> list[Sdf.Path]:
+    """Power-line spans (`city:pole_a/pole_b` = the pole prim name) that attach to `pole`."""
+    prim = stage.GetPrimAtPath(pole)
+    a = prim.GetAttribute("city:asset") if prim else None
+    if not a or a.Get() != "utility_pole":
+        return []
+    out = []
+    for q in Usd.PrimRange.Stage(stage, Usd.PrimIsDefined):
+        for attr in ("city:pole_a", "city:pole_b"):
+            at = q.GetAttribute(attr)
+            if at and at.Get() == pole.name:
+                out.append(q.GetPath())
+                break
+    return out
+
+
 def _parses(typ, text: str) -> bool:
     try:
         typ(text.strip())
@@ -241,6 +262,9 @@ def run(path: Path, polygon: str | None, deactivate, activate, sets) -> list[str
         p = resolve(stage, ref)
         _set_active(stage, p, False, MANUAL)
         lines.append(f"{p}: deactivated")
+        for q in _spans_of_pole(stage, p):  # wires of a removed pole would end in mid-air
+            _set_active(stage, q, False, MANUAL)
+            lines.append(f"{q}: deactivated (span of {p.name})")
     for ref in activate:
         p = resolve(stage, ref)
         by_polygon = _owner(layer.GetPrimAtPath(p)) == POLYGON
@@ -253,3 +277,64 @@ def run(path: Path, polygon: str | None, deactivate, activate, sets) -> list[str
         lines.append(set_param(stage, ref, assignment))
     layer.Save()
     return lines or ["nothing to do"]
+
+
+# ---- review image of the selection --------------------------------------------------------
+def _faded(color) -> tuple[float, float, float]:
+    """Desaturated, lightened displayColor for deactivated guides."""
+    lum = 0.3 * color[0] + 0.59 * color[1] + 0.11 * color[2]
+    g = [0.25 * c + 0.75 * lum for c in color]
+    return tuple(0.35 * v + 0.65 * 0.86 for v in g)
+
+
+def write_view(out: Path, selection: Path, margin: float = 1.25):
+    """A stage over the selection layer for `render --guides`: active guides in full color, deactivated
+    ones re-activated but faded/greyed, a top camera framed on /World/boundary with a margin."""
+    from . import usdio as u
+
+    sel = Usd.Stage.Open(str(selection))
+    meta = guide.osm_meta(sel)
+    off = [p for p in Usd.PrimRange.Stage(sel, Usd.PrimIsDefined) if not p.IsActive() and p.GetAttribute("city:asset")]
+    base = Usd.Stage.Open([l.realPath for l in sel.GetLayerStack() if "origin" in (l.customLayerData.get(u.META_KEY) or {})][0])
+    colors = {}
+    for p in off:
+        g = base.GetPrimAtPath(p.GetPath().AppendChild("guide"))
+        attr = g.GetAttribute("primvars:displayColor") if g else None
+        if attr and attr.Get():
+            colors[p.GetPath()] = _faded(tuple(attr.Get()[0]))
+    stage = u.new_stage(out)
+    stage.GetRootLayer().subLayerPaths.append(u.rel(out, selection))
+    stage.SetEditTarget(stage.GetRootLayer())
+    for p in off:
+        stage.OverridePrim(p.GetPath()).SetActive(True)
+    for path, c in colors.items():
+        g = stage.GetPrimAtPath(path.AppendChild("guide"))
+        if g:
+            UsdGeom.PrimvarsAPI(g).GetPrimvar("displayColor").Set(Vt.Vec3fArray([Gf.Vec3f(*c)]))
+    ring = None
+    b = sel.GetPrimAtPath(BOUNDARY)
+    if b and b.GetAttribute("city:outline").Get():
+        ring = [(float(q[0]), float(q[1])) for q in b.GetAttribute("city:outline").Get()]
+    if ring is None:
+        from .geo import Projection
+
+        pr = Projection(*meta["origin"])
+        (x0, y0), (x1, y1) = pr.to_local(*meta["bbox"][:2]), pr.to_local(*meta["bbox"][2:])
+        ring = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    import math
+
+    poly = Polygon(ring)
+    mrr = list(poly.minimum_rotated_rectangle.exterior.coords)
+    e = sorted([(math.dist(mrr[i], mrr[i + 1]), mrr[i], mrr[i + 1]) for i in range(2)], reverse=True)
+    ang = math.degrees(math.atan2(e[0][2][1] - e[0][1][1], e[0][2][0] - e[0][1][0])) % 180
+    c = poly.minimum_rotated_rectangle.centroid
+    a, bb = e[0][0] / 2 * margin, e[1][0] / 2 * margin
+    world = UsdGeom.Xform.Define(stage, "/World")
+    stage.SetDefaultPrim(world.GetPrim())
+    UsdGeom.Scope.Define(stage, "/World/cameras")
+    az = ang - 180 if ang > 90 else ang  # long axis along the image width
+    u.add_camera(stage, "/World/cameras/top", (c.x, c.y), u._fit_radius(a, bb, 70), elevation=89.9, azimuth=az, focal=70)
+    u.add_lights(stage)
+    u.add_backdrop(stage, (c.x, c.y), max(a, bb), -8.02)
+    u.set_layer_meta(stage, {"kind": "selection-view", "selection": str(selection)})
+    stage.GetRootLayer().Save()

@@ -33,7 +33,10 @@ CYCLE = "#d79a86"
 STRIPE = "#fbf8ee"
 PARKING = "#a8a49a"
 CURB = 0.22
-ROAD_TOP = 0.08
+AISLE_TOP = 0.07
+PATH_TOP = 0.08
+ROAD_TOP = 0.10
+MARK_TOP = 0.12
 DECK_BOTTOM = -0.5
 
 
@@ -113,19 +116,35 @@ class Road(AssetType):
                 parts.extend(Part(s, hex_color(color)) for s in extrude_geom(deck, DECK_BOTTOM, z1))
             parts.extend(Part(s, hex_color(color)) for s in extrude_geom(geom, z0, z1))
 
-        if aisles:
-            add(unary_union(aisles), 0, 0.045, PARKING)
+        # Height stack (see ground.py): aisles 0.07 < paths/cycleways 0.08 < asphalt 0.10 < stripes 0.12 < sidewalks 0.22.
+        # Overlaps are clipped in 2D so no two surfaces share a height inside the same area.
         road = unary_union(car) if car else None
+        walk_area = unary_union(walk).difference(road) if walk and road is not None else None
+        taken = unary_union([g for g in (road, walk_area) if g is not None]) if (road is not None) else None
+
+        def clip(geom):
+            return geom if taken is None else geom.difference(taken)
+        cyc = unary_union(cycle) if cycle else None
+        pth = unary_union(paths) if paths else None
+        if pth is not None and cyc is not None:
+            pth = pth.difference(cyc)
+        if aisles:
+            ais = unary_union(aisles)
+            for g in (pth, cyc):
+                if g is not None:
+                    ais = ais.difference(g)
+            add(clip(ais), 0, AISLE_TOP, PARKING)
+        if pth is not None:
+            add(clip(pth), 0, PATH_TOP, PATH_SAND)
+        if cyc is not None:
+            add(clip(cyc), 0, PATH_TOP, CYCLE)
         if road is not None:
             add(road, 0, ROAD_TOP, ASPHALT)
-            if walk:
-                add(unary_union(walk).difference(road), 0, CURB, SIDEWALK)
-        if paths:
-            add(unary_union(paths), 0, 0.05, PATH_SAND)
-        if cycle:
-            add(unary_union(cycle), 0, 0.05, CYCLE)
+            if walk_area is not None:
+                add(walk_area, 0, CURB, SIDEWALK)
         if cross:
-            add(unary_union(_zebras(cross)), ROAD_TOP, ROAD_TOP + 0.03, STRIPE)
+            z = unary_union(_zebras(cross))
+            add(z.intersection(road) if road is not None else z, ROAD_TOP, MARK_TOP, STRIPE)
         return parts
 
     def sample(self, rng):

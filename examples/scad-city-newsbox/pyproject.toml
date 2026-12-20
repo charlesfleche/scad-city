@@ -1,21 +1,21 @@
 [project]
-name = "scad-city-mailbox"
+name = "scad-city-newsbox"
 version = "0.1.0"
-description = "Example scad-city plugin: Canada Post mailboxes (amenity=post_box)."
+description = "Example scad-city plugin: newspaper vending boxes (vending=newspapers)."
 requires-python = ">=3.10"
 dependencies = ["scad-city"]
 
 # The extension point: scad-city loads every entry point in this group at start-up.
 # The target may be an AssetType subclass or an instance.
 [project.entry-points."scad_city.assets"]
-post_box = "scad_city_mailbox.post_box:PostBox"
+news_box = "scad_city_newsbox.news_box:NewsBox"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/scad_city_mailbox"]
+packages = ["src/scad_city_newsbox"]
 
 # While scad-city is not on PyPI, resolve it from this repository. Drop this once it is published.
 [tool.uv.sources]

@@ -1,10 +1,10 @@
 # Adding an asset type
 
-An *asset type* turns some OSM elements into 3D geometry: trees, lamps, churches, mailboxes...
+An *asset type* turns some OSM elements into 3D geometry: trees, lamps, churches, newspaper boxes...
 It is one Python class. You describe (1) what to ask OpenStreetMap for, (2) which parameters
 OSM may set (`city:<param>` attributes of the prim in `osm.usda`), (3) how to randomize the rest, and (4) how to build the mesh. The rest of
 the pipeline (guide prim in osm.usda, selection, planning, ninja edges, variants, USD layers, contact sheet)
-comes for free. A complete, tiny example is in `examples/scad-city-mailbox/`.
+comes for free. A complete, tiny example is in `examples/scad-city-newsbox/`.
 
 ## Anatomy
 
@@ -13,19 +13,19 @@ from scad_city.assets.base import AssetType, Param, Part
 from scad_city.mesh import box, cylinder
 from scad_city.palette import hex_color
 
-class PostBox(AssetType):
-    name = "post_box"            # unique; used in USD (city:asset), file names, CLI
+class NewsBox(AssetType):
+    name = "news_box"            # unique; used in USD (city:asset), file names, CLI
     layer = "street_furniture"   # scene layer (/World/<layer>); types may share a layer
     kind = "instanced"           # "footprint" | "instanced" | "aggregate"
     geometry = "point"           # OSM geometry wanted: "point" | "line" | "polygon"
     variant_count = 3            # variants exposed in the USD `variant` variant set
-    guide_color = "#c8102e"      # displayColor of its flat guide in osm.usda (humans only)
+    guide_color = "#2b6cb0"      # displayColor of its flat guide in osm.usda (humans only)
     guide_radius = 1.0           # point guides are a disc of this radius (m)
-    variant_names = ["crimson_cabinet", "red_cabinet", "orange_drum"]  # one readable name per variant
+    variant_names = ["blue_cabinet", "red_cabinet", "orange_drum"]  # one readable name per variant
     params = [Param("height", float, 1.35, "Box height (m)", range=(1.2, 1.5)), ...]
 
-    def overpass(self):  return ['node["amenity"="post_box"]']
-    def match(self, tags): return tags.get("amenity") == "post_box"
+    def overpass(self):  return ['node["vending"="newspapers"]']
+    def match(self, tags): return tags.get("vending") == "newspapers"
     def build(self, params, variant, rng): ...   # -> list[Part]
 ```
 
@@ -62,9 +62,9 @@ class PostBox(AssetType):
 `scad-city fetch` writes `scenes/<area>/osm.usda`. A point element looks like:
 
 ```usda
-def Xform "node_123" (customData = {dictionary scad_city = {dictionary tags = {string amenity = "post_box"}}})
+def Xform "node_123" (customData = {dictionary scad_city = {dictionary tags = {string vending = "newspapers"}}})
 {
-    custom token city:asset = "post_box"
+    custom token city:asset = "news_box"
     custom string city:osmId = "node/123"
     custom double city:angle = 90
     double3 xformOp:translate = (12.5, 40, 0)
@@ -91,12 +91,12 @@ translate to the footprint centroid). Aggregate types put one `/World/<layer>/re
 ## Iterating with contact sheets
 
 ```sh
-uv run scad-city assets describe post_box                  # params and ranges as the CLI sees them
-uv run scad-city sheet post_box -n 12 --seed 0 --png build/sheets/post_box.png
-uv run scad-city sheet post_box -n 12 --seed 1 --png ...   # another random draw: look for ugly corner cases
-uv run scad-city sheet post_box -p height=1.5              # force a param on every sample
-uv run scad-city sheet --update build/sheets/post_box.usda -p width=0.6 --png ...   # tweak the same sheet
-uv run scad-city generate post_box --seed 3 -o /tmp/p.usda # one standalone asset (prints triangles)
+uv run scad-city assets describe news_box                  # params and ranges as the CLI sees them
+uv run scad-city sheet news_box -n 12 --seed 0 --png build/sheets/news_box.png
+uv run scad-city sheet news_box -n 12 --seed 1 --png ...   # another random draw: look for ugly corner cases
+uv run scad-city sheet news_box -p height=1.5              # force a param on every sample
+uv run scad-city sheet --update build/sheets/news_box.usda -p width=0.6 --png ...   # tweak the same sheet
+uv run scad-city generate news_box --seed 3 -o /tmp/p.usda # one standalone asset (prints triangles)
 ```
 
 A sheet shows randomized samples in a grid (footprint types: every variant on several sample
@@ -117,11 +117,11 @@ is the OSM matching priority.
 
 ```toml
 [project.entry-points."scad_city.assets"]
-post_box = "scad_city_mailbox.post_box:PostBox"
+news_box = "scad_city_newsbox.news_box:NewsBox"
 ```
 
 and run scad-city with the package installed alongside it:
-`uv run --with ./examples/scad-city-mailbox scad-city assets list`. Plugin types are appended after
+`uv run --with ./examples/scad-city-newsbox scad-city assets list`. Plugin types are appended after
 the built-ins (so built-ins win ties) and are picked up by `fetch`, `plan`, `sheet` and the
 ninja build alike. Re-run `fetch --offline` (or without it, to download the new OSM queries) so osm.usda contains the new prims.
 

@@ -1,4 +1,4 @@
-"""Canada Post street mailbox: a chunky red box on a short base, with a slot and a roof."""
+"""Newspaper vending box (Montreal sidewalks): a chunky box on a short base, with a coin slot and a roof."""
 
 from __future__ import annotations
 
@@ -7,14 +7,14 @@ from scad_city.mesh import box, cylinder
 from scad_city.palette import hex_color
 
 
-class PostBox(AssetType):
-    name = "post_box"
+class NewsBox(AssetType):
+    name = "news_box"
     layer = "street_furniture"  # shares the layer with benches and lamps
     kind = "instanced"  # one shared library, one referencing prim per OSM node
     geometry = "point"
     variant_count = 3
-    variant_names = ["crimson_cabinet", "red_cabinet", "orange_drum"]  # shown in usdview's variant set
-    guide_color = "#c8102e"  # displayColor of the flat guide in osm.usda
+    variant_names = ["blue_cabinet", "red_cabinet", "orange_drum"]  # shown in usdview's variant set
+    guide_color = "#2b6cb0"  # displayColor of the flat guide in osm.usda
     guide_radius = 1.0  # radius (m) of the guide disc
     params = [
         Param("height", float, 1.35, "Box height (m)", range=(1.2, 1.5)),
@@ -27,16 +27,16 @@ class PostBox(AssetType):
 
     # Overpass QL statement (the bbox is added by `scad-city fetch`)
     def overpass(self):
-        return ['node["amenity"="post_box"]']
+        return ['node["vending"="newspapers"]']
 
     def match(self, tags):
-        return tags.get("amenity") == "post_box"
+        return tags.get("vending") == "newspapers"
 
     # to_guide() is inherited: a point shape carrying osm_params(); we have none to read from OSM.
 
     def build(self, params, variant, rng):
         h, w = params["height"], params["width"]
-        red = hex_color(["#d0202e", "#c8102e", "#e0432f"][variant % 3])
+        red = hex_color(["#2b62b8", "#c8102e", "#e0832f"][variant % 3])
         dark = hex_color("#2c2c34")
         parts = [Part(box(w, w * 0.8, 0.12, (0, 0, 0)), dark)]  # base
         if variant == 2:  # rounded: a drum

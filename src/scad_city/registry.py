@@ -23,6 +23,16 @@ BUILTIN = [
     ("tree", "Tree"),
     ("street_lamp", "StreetLamp"),
     ("bench", "Bench"),
+    ("furniture", "PostBox"),
+    ("furniture", "Atm"),
+    ("furniture", "FireHydrant"),
+    ("furniture", "WasteBin"),
+    ("furniture", "BikeRack"),
+    ("furniture", "BixiStation"),
+    ("furniture", "BusStop"),
+    ("furniture", "StopSign"),
+    ("utilities", "UtilityPole"),
+    ("utilities", "PowerLine"),
     ("ground", "Ground"),
 ]
 

@@ -300,7 +300,7 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     for n, outs in phonies.items():
         edges.append(f"build assets_{n}: phony {' '.join(outs)}\n")
     all_targets = [str(scene)]
-    for cam, png in (("iso", "scene"), ("top", "scene_top"), ("close", "scene_close")):
+    for cam, png in (("iso", "scene"), ("top", "scene_top"), ("close", "scene_close"), ("close_street", "scene_close_street")):
         out = build / "renders" / f"{png}.png"
         edges.append(f"build {out}: render {scene} | {asset_deps} {src}\n  camera = /World/cameras/{cam}\n"
                      f"  width = 1600\n")

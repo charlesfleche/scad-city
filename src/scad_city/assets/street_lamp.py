@@ -6,8 +6,8 @@ import math
 
 from shapely.geometry import LineString
 
-from ..mesh import box, cylinder
-from ..palette import hex_color
+from ..mesh import Model
+from ..palette import hex_color, shade
 from .base import AssetType, Param, Part, Shape
 from .road import WIDTHS
 
@@ -19,7 +19,7 @@ class StreetLamp(AssetType):
     layer = "street_furniture"
     kind = "instanced"
     geometry = "point"
-    variant_names = ["green_pole", "black_pole", "brown_pole"]
+    variant_names = ["heritage_acorn", "cobra_head", "twin_globe"]
     variant_count = 3
     guide_color = "#f2c230"
     guide_radius = 1.2
@@ -40,14 +40,44 @@ class StreetLamp(AssetType):
         return tags.get("highway") == "street_lamp"
 
     def build(self, params, variant, rng):
+        """Heritage lamps of Montreal: fluted cast base, tapered pole, scrolled brackets and acorn/globe
+        lanterns (variant 0, 2) or the ubiquitous cobra-head cantilever (variant 1)."""
         h = params["height"]
         pole = hex_color(["#2f5a45", "#2b2d33", "#4a3a30"][variant % 3])
+        trim = shade(pole, 1.5)
         glow = hex_color("#ffe38a")
-        return [Part(cylinder(0.28, 0.9), pole),
-                Part(cylinder(0.14, h), pole),
-                Part(box(0.2, 0.9, 0.2, (0, 0.45, h - 0.2)), pole),
-                Part(box(0.8, 0.8, 0.85, (0, 0.9, h - 0.85)), glow),
-                Part(box(0.55, 0.55, 0.15, (0, 0.9, h)), pole)]
+        m = Model()
+        m.cyl(pole, 0, 0, 0.32, 0.28, 0, 0.18, n=8, bottom=True)  # plinth
+        m.cyl(trim, 0, 0, 0.27, 0.2, 0.18, 0.5, n=8)  # base
+        m.cyl(pole, 0, 0, 0.24, 0.24, 0.5, 0.62, n=8)  # collar
+        m.cyl(pole, 0, 0, 0.19, 0.11, 0.62, h - 0.4, n=8)  # tapered shaft
+        m.cyl(trim, 0, 0, 0.15, 0.15, 1.6, 1.7, n=8)  # decorative ring
+        m.cyl(trim, 0, 0, 0.14, 0.14, h - 0.9, h - 0.8, n=8)
+        if variant == 1:  # cobra head
+            m.cyl(pole, 0, 0, 0.12, 0.1, h - 0.4, h - 0.1, n=8)
+            m.tube(pole, (0, 0, h - 0.3), (0.0, 0.8, h + 0.05), 0.07, 0.06, n=6)
+            m.tube(pole, (0, 0.8, h + 0.05), (0, 1.7, h + 0.0), 0.06, 0.05, n=6)
+            m.box(hex_color("#b9bdc4"), -0.2, 0.2, 1.4, 2.2, h - 0.12, h + 0.08)
+            m.box(glow, -0.15, 0.15, 1.5, 2.1, h - 0.16, h - 0.12)
+        else:
+            twin = variant == 2
+            m.cyl(pole, 0, 0, 0.1, 0.08, h - 0.4, h - 0.2, n=8)
+            arms = [(0.0, 1.0), (0.0, -1.0)] if twin else [(0.0, 1.0)]
+            for ax, ay in arms:  # scrolled bracket
+                m.tube(pole, (0, 0, h - 0.6), (ax, ay * 0.45, h - 0.85), 0.045, n=5)
+                m.tube(pole, (ax, ay * 0.45, h - 0.85), (ax, ay * 0.9, h - 0.55), 0.04, n=5)
+                m.tube(pole, (0, 0, h - 0.3), (ax, ay * 0.55, h - 0.4), 0.05, n=5)
+                m.tube(pole, (ax, ay * 0.55, h - 0.4), (ax, ay * 0.9, h - 0.55), 0.04, n=5)
+                lx, ly = ax, ay * 0.95
+                m.cyl(pole, lx, ly, 0.13, 0.13, h - 0.55, h - 0.5, n=8)
+                m.blob(glow, (lx, ly, h - 0.22), 0.24, 0.24, 0.3, n=8, rings=4)  # globe
+                m.cyl(pole, lx, ly, 0.28, 0.06, h - 0.02, h + 0.22, n=8)  # acorn cap
+                m.blob(pole, (lx, ly, h + 0.25), 0.07, n=6, rings=3)
+            if not twin:  # top finial and banner arm
+                m.blob(pole, (0, 0, h - 0.15), 0.1, n=6, rings=3)
+                m.tube(pole, (0, 0, h - 2.0), (-0.7, 0, h - 2.0), 0.03, n=4)
+                m.box(hex_color("#e4572e"), -0.66, -0.16, -0.015, 0.015, h - 3.3, h - 2.05)
+        return m.parts()
 
     def generate(self, shapes_by_asset, seed):
         """One lamp every ~32 m along roads (alternating sides), skipping spots near OSM lamps."""

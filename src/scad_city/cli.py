@@ -178,7 +178,54 @@ def scene(scene_json, layers, output):
 
     m = json.loads(Path(scene_json).read_text())
     usdio.write_scene(output, list(layers), m["selection"], m["center"], m["radius"] * 0.5,
-                      {"command": argv(), "area": m["area"], "seed": m["seed"]}, focus=m.get("focus"), rect=m.get("rect"))
+                      {"command": argv(), "area": m["area"], "seed": m["seed"]}, focus=m.get("focus"), rect=m.get("rect"),
+                      street=_street_focus(m["selection"]) or (m["center"][0], m["center"][1], 0.0))
+
+
+def _street_focus(selection):
+    """(x, y, azimuth) of the densest group of active utility poles: the `close_street` camera looks
+    along that street. None when there are no poles."""
+    import math
+
+    from pxr import Usd, UsdGeom
+
+    stage = Usd.Stage.Open(str(selection))
+    root = stage.GetPrimAtPath("/World/utilities")
+    pts = []
+    for p in (root.GetChildren() if root else []):
+        a = p.GetAttribute("city:asset")
+        if a and a.Get() == "utility_pole":
+            t = UsdGeom.Xformable(p).ComputeLocalToWorldTransform(Usd.TimeCode.Default()).ExtractTranslation()
+            pts.append((float(t[0]), float(t[1])))
+    if not pts:
+        return None
+    houses = []  # a residential street: plenty of plexes around (outline centroids)
+    res = stage.GetPrimAtPath("/World/residential")
+    for h in (res.GetChildren() if res else []):
+        o = h.GetAttribute("city:outline")
+        if o and o.Get():
+            houses.append((sum(q[0] for q in o.Get()) / len(o.Get()), sum(q[1] for q in o.Get()) / len(o.Get())))
+    big = []  # factories and the like: keep the camera clear of their walls
+    for layer in ("industrial", "commercial", "civic"):
+        grp = stage.GetPrimAtPath(f"/World/{layer}")
+        for h in (grp.GetChildren() if grp else []):
+            o = h.GetAttribute("city:outline")
+            if o and o.Get() and len(o.Get()) > 2:
+                xs, ys = [q[0] for q in o.Get()], [q[1] for q in o.Get()]
+                area = abs(sum(xs[i] * ys[(i + 1) % len(xs)] - xs[(i + 1) % len(xs)] * ys[i] for i in range(len(xs)))) / 2
+                if area > 1200:
+                    big.append((sum(xs) / len(xs), sum(ys) / len(ys), math.sqrt(area)))
+    homey = [q for q in pts if sum(math.dist(q, h) < 40 for h in houses) >= 10
+             and all(math.dist(q, (b[0], b[1])) > b[2] * 0.7 + 70 for b in big)] or pts
+    best = max(homey, key=lambda q: sum(math.dist(q, o) < 45 for o in pts))
+    near = [o for o in pts if math.dist(best, o) < 45]
+    cx, cy = sum(o[0] for o in near) / len(near), sum(o[1] for o in near) / len(near)
+    sxx = sum((o[0] - cx) ** 2 for o in near)
+    syy = sum((o[1] - cy) ** 2 for o in near)
+    sxy = sum((o[0] - cx) * (o[1] - cy) for o in near)
+    ang = 0.5 * math.atan2(2 * sxy, sxx - syy)  # principal direction of the poles (the street)
+    dx, dy = math.cos(ang), math.sin(ang)  # the camera stands behind the group looking down the street
+    return (round(cx, 2), round(cy, 2), round(math.degrees(math.atan2(-dx, dy)), 1))
 
 
 @main.command("selection-view")
@@ -186,12 +233,10 @@ def scene(scene_json, layers, output):
 @click.option("-o", "--output", required=True)
 def selection_view(scene_json, output):
     """A stage over the selection layer (cameras, lights) to render it with `render --guides`."""
-    from . import usdio
-    from .assetgen import argv
+    from . import select as sel
 
     m = json.loads(Path(scene_json).read_text())
-    usdio.write_scene(output, [], m["selection"], m["center"], m["radius"] * 0.5,
-                      {"command": argv(), "area": m["area"], "kind": "selection-view"}, focus=m.get("focus"), rect=m.get("rect"))
+    sel.write_view(Path(output), Path(m["selection"]))
 
 
 @main.command()

@@ -268,7 +268,7 @@ def _fit_radius(a: float, b: float, focal: float, aspect: float = 16 / 9) -> flo
     return 1.06 * max(b, a * math.sin(fov_v / 2) / math.sin(fov_h / 2))
 
 
-def add_cameras(stage: Usd.Stage, center, radius: float, focus=None, rect=None):
+def add_cameras(stage: Usd.Stage, center, radius: float, focus=None, rect=None, street=None):
     """`iso`: 3/4 diorama view (50 deg down, long lens, from the south-west); `top`: map view."""
     UsdGeom.Scope.Define(stage, "/World/cameras")
     if rect and rect[0] > 1.6 * rect[1]:
@@ -282,10 +282,13 @@ def add_cameras(stage: Usd.Stage, center, radius: float, focus=None, rect=None):
         add_camera(stage, "/World/cameras/top", center, radius * 1.15, elevation=89.9, azimuth=0, aspect=16 / 9)
     if focus:  # `close`: ~100 m from the point of interest (churches/park), 35 deg down
         add_camera(stage, "/World/cameras/close", (focus[0], focus[1], 0), 26.0, elevation=36, azimuth=-15, focal=50)
+    if street:  # `close_street`: eye level-ish view across a street with poles and wires: (x, y, azimuth)
+        add_camera(stage, "/World/cameras/close_street", (street[0], street[1], 3.0), 14.0, elevation=13,
+                   azimuth=street[2], focal=40)
 
 
 def write_scene(path: str | Path, layer_paths: list[str], selection: str | Path, center, radius: float,
-                meta: dict, focus=None, rect=None):
+                meta: dict, focus=None, rect=None, street=None):
     """Scene root: sublayers (generated layers, then the selection layer, which in turn sublayers
     osm.usda), cameras, lights. Only this root layer is strongest, so cameras etc. live here."""
     stage = new_stage(path)
@@ -294,7 +297,7 @@ def write_scene(path: str | Path, layer_paths: list[str], selection: str | Path,
     root = stage.GetRootLayer()
     for lp in [*layer_paths, selection]:  # first = strongest
         root.subLayerPaths.append(rel(path, lp))
-    add_cameras(stage, center, radius, focus, rect)
+    add_cameras(stage, center, radius, focus, rect, street)
     add_lights(stage)
     add_backdrop(stage, center, radius, -8.0 - 0.02)
     set_layer_meta(stage, meta)

@@ -35,8 +35,9 @@ uvx ninja
 ```
 
 Outputs (test block, in `build/psc/`): `scene/scene.usda` (open it in usdview), `renders/scene.png`,
-`renders/scene_top.png`, `renders/scene_close.png`, `renders/selection.png` (the selection layer
-seen from above with the flat guides on, to review what you selected), `sheets/<type>.{usda,png}`,
+`renders/scene_top.png`, `renders/scene_close.png`, `renders/scene_close_street.png` (a residential street
+with poles and wires), `renders/selection.png` (the selection layer seen from above with the flat guides on,
+framed on the boundary: selected prims in full color, deactivated ones faded grey), `sheets/<type>.{usda,png}`,
 `stats.txt`. The full area is `uvx ninja -f full.ninja` -> `build/psc-full/`.
 
 ### Selecting by hand (non-destructive)
@@ -70,6 +71,26 @@ railway are clipped to. Re-running `fetch` only rewrites `osm.usda`; your select
 
 Tests (offline, a few seconds): `uv run pytest`.
 
+### Hand-added prims (example: the Allez Up silos)
+
+The Allez Up climbing silos are not in OpenStreetMap, so they live in the selection layer as hand-added
+prims (`scenes/psc/scene.usda`, `/World/industrial/allez_up_silo_1..4`): four touching 9 m silos, 38 m tall,
+against the canal-side wall of the gym (OSM way 54856753). A hand-added footprint is an `Xform` with
+`custom token city:asset = "silo"`, `city:height` and a `city:outline` ring (plus a flat `guide` mesh to see
+it); it has no `city:osmId`. `select --keep-polygon` never removes hand-added prims, and re-fetching never
+touches them. `uv run python examples/add_allez_up_silos.py psc` (or `psc-full`) authors them.
+
+### Power lines and street furniture
+
+`fetch` generates (when OSM has none nearby) wooden **utility poles** every ~36 m along one side of streets and
+along back alleys (`utility_pole`: single_crossarm, double_crossarm, transformer, streetlight_arm) and the
+**wires** (`power_line`, one aggregate for the layer `utilities`): one prim per span, 4 sagging wires attached
+to the crossarm points of two consecutive poles of a run (`city:pole_a/pole_b` name the poles).
+`select --deactivate <pole>` deactivates its spans too, and `--keep-polygon` keeps a span only if both poles
+are inside. Street furniture (instanced, 3 named variants each): `post_box` (red_arched, red_cabinet,
+community_grey), `atm`, `fire_hydrant`, `waste_bin`, `bike_rack`, `bixi_station`, `bus_stop`, `stop_sign`;
+OSM nodes are used where they exist, else they are placed on sidewalk corners / along busy streets.
+
 ### Another area
 
 Every area has its own build dir, `build/<area>/` (`<area>` = the folder name in `scenes/`):
@@ -96,7 +117,7 @@ yourself:
 uv run scad-city fetch --area psc-full --bbox 45.4745,-73.5760,45.4925,-73.5440
 # -> scenes/psc-full/osm.usdc (binary when the layer exceeds 20 MB; osm.usda otherwise)
 
-uv run scad-city select --area psc-full --keep-polygon "45.4774,-73.5755 45.4815,-73.5698 45.4860,-73.5632 45.4886,-73.5582 45.4901,-73.5567 45.4871,-73.5564 45.4844,-73.5567 45.4823,-73.5579 45.4806,-73.5602 45.4790,-73.5629 45.4772,-73.5660 45.4763,-73.5701 45.4759,-73.5755"
+uv run scad-city select --area psc-full --keep-polygon "45.4774,-73.5755 45.4815,-73.5698 45.4864,-73.5632 45.4890,-73.5582 45.4901,-73.5567 45.4871,-73.5564 45.4844,-73.5567 45.4823,-73.5579 45.4806,-73.5602 45.4790,-73.5629 45.4772,-73.5660 45.4763,-73.5701 45.4759,-73.5755"
 # -> scenes/psc-full/scene.usda (committed; the polygon is the red /World/boundary guide outline)
 
 uvx ninja -f full.ninja        # plan + build everything into build/psc-full/
@@ -171,9 +192,9 @@ build/<area>/sheets/<type>.usda              contact sheet: /World/items/<label_
 
 See `docs/ADDING_AN_ASSET_TYPE.md` (anatomy, OSM params, contact sheet loop, registration as a
 built-in or as a separate package through the `scad_city.assets` entry point, triangle budget).
-A complete external plugin lives in `examples/scad-city-mailbox/`:
+A complete external plugin lives in `examples/scad-city-newsbox/`:
 
 ```sh
-uv run --with ./examples/scad-city-mailbox scad-city assets list
-uv run --with ./examples/scad-city-mailbox scad-city sheet post_box -n 4 -o build/dev-plugin/post_box.usda --png build/dev-plugin/post_box.png
+uv run --with ./examples/scad-city-newsbox scad-city assets list
+uv run --with ./examples/scad-city-newsbox scad-city sheet news_box -n 4 -o build/dev-plugin/news_box.usda --png build/dev-plugin/news_box.png
 ```

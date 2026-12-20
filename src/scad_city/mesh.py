@@ -136,3 +136,180 @@ def rotated(shape, angle_deg: float, center=(0, 0)):
     from build123d import Pos, Rot
 
     return Pos(center[0], center[1], 0) * Rot(0, 0, angle_deg) * Pos(-center[0], -center[1], 0) * shape
+
+
+# ---- raw triangle-soup modeling (fast, no build123d; flat colors per part) ---------------
+from collections import namedtuple  # noqa: E402
+
+V3 = namedtuple("V3", "X Y Z")
+
+
+class Raw:
+    """Duck-types a build123d shape for `tessellate`: `.tessellate(tol, ang)` -> (verts, triangles)."""
+
+    def __init__(self):
+        self.v: list[V3] = []
+        self.t: list[tuple[int, int, int]] = []
+
+    def tessellate(self, tolerance=0.1, angular=0.5):
+        return self.v, self.t
+
+    def poly(self, pts):
+        o = len(self.v)
+        self.v += [V3(*p) for p in pts]
+        for i in range(1, len(pts) - 1):
+            self.t.append((o, o + i, o + i + 1))
+
+
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _norm(a):
+    import math
+
+    ln = math.sqrt(a[0] ** 2 + a[1] ** 2 + a[2] ** 2) or 1.0
+    return (a[0] / ln, a[1] / ln, a[2] / ln)
+
+
+class Model:
+    """Collects small convex solids per color; `parts()` -> list[Part] for `tessellate`.
+    All helpers take absolute coordinates (meters, z up); faces point outward."""
+
+    def __init__(self):
+        self.raws: dict[tuple, Raw] = {}
+
+    def raw(self, color) -> Raw:
+        return self.raws.setdefault(tuple(round(float(c), 3) for c in color), Raw())
+
+    def parts(self) -> list[Part]:
+        return [Part(r, k) for k, r in self.raws.items() if r.t]
+
+    def solid(self, color, pts, faces):
+        """Convex solid: `faces` are index lists; winding is fixed to point away from the center."""
+        n = len(pts)
+        c = tuple(sum(p[i] for p in pts) / n for i in range(3))
+        r = self.raw(color)
+        for f in faces:
+            P = [pts[i] for i in f]
+            nrm = _cross(_sub(P[1], P[0]), _sub(P[2], P[0]))
+            fc = tuple(sum(p[i] for p in P) / len(P) for i in range(3))
+            d = _sub(fc, c)
+            if nrm[0] * d[0] + nrm[1] * d[1] + nrm[2] * d[2] < 0:
+                P.reverse()
+            r.poly(P)
+
+    def box(self, color, x0, x1, y0, y1, z0, z1, bottom=False):
+        pts = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
+               (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
+        faces = [[4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]
+        if bottom:
+            faces.append([0, 3, 2, 1])
+        self.solid(color, pts, faces)
+
+    def cyl(self, color, cx, cy, r0, r1, z0, z1, n=8, top=True, bottom=False, rot=0.0):
+        """Frustum / cylinder (n-gon), radius r0 at z0 and r1 at z1."""
+        import math
+
+        ang = [rot + 2 * math.pi * i / n for i in range(n)]
+        lo = [(cx + r0 * math.cos(a), cy + r0 * math.sin(a), z0) for a in ang]
+        hi = [(cx + r1 * math.cos(a), cy + r1 * math.sin(a), z1) for a in ang]
+        faces = [[i, (i + 1) % n, n + (i + 1) % n, n + i] for i in range(n)]
+        if top and r1 > 1e-6:
+            faces.append(list(range(n, 2 * n)))
+        if bottom:
+            faces.append(list(range(n))[::-1])
+        pts = lo + hi
+        if r1 <= 1e-6:  # cone: apex
+            pts = lo + [(cx, cy, z1)]
+            faces = [[i, (i + 1) % n, n] for i in range(n)]
+            if bottom:
+                faces.append(list(range(n))[::-1])
+        self.solid(color, pts, faces)
+
+    def bar(self, color, p0, p1, w, h=None):
+        """Square-section bar of width w (and height h across) from p0 to p1 (3D points)."""
+        h = h or w
+        d = _norm(_sub(p1, p0))
+        up = (0.0, 0.0, 1.0) if abs(d[2]) < 0.95 else (1.0, 0.0, 0.0)
+        s = _norm(_cross(d, up))
+        u = _norm(_cross(s, d))
+        corners = [(-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2)]
+
+        def at(p, a, b):
+            return (p[0] + s[0] * a + u[0] * b, p[1] + s[1] * a + u[1] * b, p[2] + s[2] * a + u[2] * b)
+        pts = [at(p0, a, b) for a, b in corners] + [at(p1, a, b) for a, b in corners]
+        faces = [[i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i] for i in range(4)] + [[0, 3, 2, 1], [4, 5, 6, 7]]
+        self.solid(color, pts, faces)
+
+    def tube(self, color, p0, p1, r0, r1=None, n=6, caps=True):
+        """Frustum along the 3D segment p0 -> p1 (radius r0 at p0, r1 at p1), n-gon section."""
+        import math
+
+        r1 = r0 if r1 is None else r1
+        d = _norm(_sub(p1, p0))
+        up = (0.0, 0.0, 1.0) if abs(d[2]) < 0.95 else (1.0, 0.0, 0.0)
+        s = _norm(_cross(d, up))
+        u = _norm(_cross(s, d))
+        ang = [2 * math.pi * i / n for i in range(n)]
+
+        def ring(p, r):
+            return [(p[0] + (s[0] * math.cos(a) + u[0] * math.sin(a)) * r, p[1] + (s[1] * math.cos(a) + u[1] * math.sin(a)) * r,
+                     p[2] + (s[2] * math.cos(a) + u[2] * math.sin(a)) * r) for a in ang]
+        pts = ring(p0, r0) + ring(p1, r1)
+        faces = [[i, (i + 1) % n, n + (i + 1) % n, n + i] for i in range(n)]
+        if caps:
+            faces += [list(range(n))[::-1], list(range(n, 2 * n))]
+        self.solid(color, pts, faces)
+
+    def prism(self, color, profile, y0, y1):
+        """Convex profile [(x, z)] extruded along Y from y0 to y1."""
+        k = len(profile)
+        pts = [(x, y0, z) for x, z in profile] + [(x, y1, z) for x, z in profile]
+        faces = [list(range(k)), list(range(k, 2 * k))]
+        faces += [[i, (i + 1) % k, k + (i + 1) % k, k + i] for i in range(k)]
+        self.solid(color, pts, faces)
+
+    def blob(self, color, c, rx, ry=None, rz=None, n=8, rings=4, rng=None, jitter=0.0, color_top=None):
+        """Lumpy ellipsoid (n segments, `rings` latitude bands); `color_top` shades the upper half."""
+        import math
+
+        ry = ry or rx
+        rz = rz or rx
+        lat = [-math.pi / 2 + math.pi * i / rings for i in range(rings + 1)]
+        grid = []
+        for i, la in enumerate(lat):
+            row = []
+            for j in range(n):
+                lo = 2 * math.pi * j / n
+                k = 1.0 + (rng.uniform(-jitter, jitter) if rng and jitter and 0 < i < rings else 0.0)
+                row.append((c[0] + rx * k * math.cos(la) * math.cos(lo), c[1] + ry * k * math.cos(la) * math.sin(lo),
+                            c[2] + rz * math.sin(la)))
+            grid.append(row)
+        grid[0] = [(c[0], c[1], c[2] - rz)] * n
+        grid[-1] = [(c[0], c[1], c[2] + rz)] * n
+        for i in range(rings):
+            col = color_top if (color_top and i >= rings // 2) else color
+            r = self.raw(col)
+            for j in range(n):
+                a, b = grid[i][j], grid[i][(j + 1) % n]
+                d, e = grid[i + 1][j], grid[i + 1][(j + 1) % n]
+                tri_list = []
+                if i == 0:
+                    tri_list = [(a, e, d)]
+                elif i == rings - 1:
+                    tri_list = [(a, b, d)]
+                else:
+                    tri_list = [(a, b, e), (a, e, d)]
+                for t in tri_list:
+                    nrm = _cross(_sub(t[1], t[0]), _sub(t[2], t[0]))
+                    fc = tuple(sum(p[q] for p in t) / 3 for q in range(3))
+                    dd = _sub(fc, c)
+                    pts = list(t)
+                    if nrm[0] * dd[0] + nrm[1] * dd[1] + nrm[2] * dd[2] < 0:
+                        pts.reverse()
+                    r.poly(pts)
