@@ -5,7 +5,7 @@ meters, chosen from scene data only (boundary polygon, building footprints + hei
 
   iso        overview: 3/4 view, long axis of the boundary (minimum rotated rectangle) along the image width
   top        map view straight down, same orientation
-  canal      low shot from the water toward the tallest industrial building
+  canal      postcard shot: eye low over the water looking along it, a waterside industrial building at one side
   landmark   the most church-like civic building with its surroundings
   block      mid-altitude oblique of the densest residential block
 
@@ -24,6 +24,7 @@ from shapely.ops import unary_union
 HALF_W = 18.0  # half of the 36 mm horizontal aperture
 ASPECT = 16 / 9
 SLAB_Z = -8.0  # the slab below the ground
+EYE_Z = 10.0  # canal camera height over the water
 
 
 def _basis(az: float, el: float):
@@ -138,78 +139,122 @@ def plan_cameras(boundary: Polygon, blds: list[dict], water: list[Polygon]) -> d
     return cams
 
 
-def _hero(blds):
+def _hero(blds, water):
+    """Tallest industrial building within ~150 m of the water (else the best height-minus-distance one)."""
     pool = [b for b in blds if b["type"] == "building_industrial"] or blds
-    return max(pool, key=lambda b: (round(b["height"], 1), b["poly"].area, b["id"]))
+    wu = unary_union(water) if water else None
+
+    def dist(b):
+        return b["poly"].distance(wu) if wu is not None else 0.0
+    near = [b for b in pool if dist(b) <= 150.0]
+    if near:
+        return max(near, key=lambda b: (round(b["height"], 1), b["poly"].area, b["id"]))
+    return max(pool, key=lambda b: (b["height"] - dist(b) / 10, b["poly"].area, b["id"]))
+
+
+def _ray_len(geom, x, y, a, cap):
+    """Length of the ray from (x, y) along bearing `a` (rad) that runs inside `geom`, up to `cap`."""
+    from shapely.geometry import LineString
+    return geom.intersection(LineString([(x, y), (x + cap * math.cos(a), y + cap * math.sin(a))])).length
 
 
 def _canal(bpoly, blds, tree, water):
-    """Low shot from over the water (or from open ground) toward the tallest industrial building."""
-    hero = _hero(blds)
-    hc = hero["poly"].centroid
-    target = (hc.x, hc.y, hero["height"] * 0.1)
-    size = math.sqrt(hero["poly"].area)
-    lo, hi = max(110.0, 2.0 * size), max(380.0, 4.5 * size)
-    axis = None
-    cands = []
+    """Postcard shot: eye low over the water, looking along it, the waterside industrial hero on one side."""
+    from shapely.geometry import LineString
     water = [w for w in water if w.area > 400]
-    if water:
-        big = max(water, key=lambda w: w.area)
-        axis = math.radians(_angle_axis(big))
-        zone = unary_union(water).buffer(-15).intersection(bpoly.buffer(-25))
-        if not zone.is_empty:
-            x0, y0, x1, y1 = zone.bounds
-            for x in np.arange(x0, x1, 20.0):
-                for y in np.arange(y0, y1, 20.0):
-                    if zone.contains(Point(x, y)) and bpoly.contains(Point(x, y)) and lo <= math.hypot(x - hc.x, y - hc.y) <= hi:
-                        cands.append((x, y))
-    clear = [c for c in cands if not _inside_building(tree, blds, c[0], c[1], 30.0)]  # keep off the banks' buildings
-    cands = clear or cands
-    if not cands:  # no usable water: open ground around the building
+    hero = _hero(blds, water)
+    hc = hero["poly"].centroid
+    hh = hero["height"]
+    focal = 34.0
+    if not water:  # no water: open ground around the hero, looking at it from a distance
+        size = math.sqrt(hero["poly"].area)
+        lo, hi = max(110.0, 2.0 * size), max(380.0, 4.5 * size)
+        best, best_s = None, -1e9
         for k in range(24):
             a = 2 * math.pi * k / 24
             for dist in (lo * 1.2, (lo + hi) / 2, hi * 0.9):
                 x, y = hc.x + dist * math.cos(a), hc.y + dist * math.sin(a)
-                if bpoly.buffer(-20).contains(Point(x, y)) and not _inside_building(tree, blds, x, y, 25.0):
-                    cands.append((x, y))
-    if not cands:
+                if not bpoly.buffer(-20).contains(Point(x, y)) or _inside_building(tree, blds, x, y, 25.0):
+                    continue
+                s = -_blocked(blds, tree, (x, y, EYE_Z), (hc.x, hc.y, hh * 0.3), skip=(hero["id"],)) - abs(dist - (lo + hi) / 2) / 400
+                if s > best_s:
+                    best, best_s = (x, y, math.atan2(hc.y - y, hc.x - x)), s
+        if best is None:
+            return {}
+        x, y, aim = best
+        return {"canal": _canal_spec(x, y, aim, hero, hc, focal)}
+    wunion = unary_union(water)
+    zone = wunion.buffer(-5)
+    if zone.is_empty:
+        zone = wunion
+    zone = zone.intersection(bpoly.buffer(-5))
+    if zone.is_empty:
         return {}
-    wunion = unary_union(water) if water else None
+    x0, y0, x1, y1 = zone.bounds
+    step = max(3.0, min(20.0, math.sqrt(zone.area) / 25))
+    hfov = math.atan(HALF_W / focal)
+    hpts = np.array(_ring_pts(hero["poly"], 0.0) + _ring_pts(hero["poly"], hh))
     best, best_s = None, -1e9
-    for x, y in cands:
-        eye = (x, y, 20.0)
-        dx, dy = hc.x - x, hc.y - y
-        dist = math.hypot(dx, dy)
-        align = abs(math.cos(math.atan2(dy, dx) - axis)) if axis is not None else 0.5
-        blk = _blocked(blds, tree, eye, target, skip=(hero["id"],))
-        wet = 0.0  # share of the first 150 m of the sight line that runs over water
-        if wunion is not None:
-            from shapely.geometry import LineString
-            ahead = LineString([(x, y), (x + dx / max(dist, 1) * min(150.0, dist), y + dy / max(dist, 1) * min(150.0, dist))])
-            wet = ahead.intersection(wunion).length / max(ahead.length, 1.0)
-        v = np.array([dx, dy]) / max(dist, 1.0)
-        nearfield = _blocked(blds, tree, eye, (x + v[0] * 60, y + v[1] * 60, 3.0), skip=(hero["id"],))
-        s = 2.0 * align - 0.8 * nearfield + 2.5 * wet - 0.6 * blk - abs(dist - 0.5 * (lo + hi)) / 400 - (3 if _inside_building(tree, blds, x, y, 12.0) else 0)
-        if s > best_s + 1e-9:
-            best, best_s = eye, s
-    pts = _ring_pts(hero["poly"], 0.0) + _ring_pts(hero["poly"], hero["height"])
-    if wunion is not None:  # keep some of the canal in the foreground
-        v = np.array([hc.x - best[0], hc.y - best[1]])
-        v /= np.linalg.norm(v)
-        near_w = wunion.intersection(Point(best[0] + v[0] * 70, best[1] + v[1] * 70).buffer(60))
-        for g in getattr(near_w, "geoms", [near_w]):
-            if g.geom_type == "Polygon":
-                pts += _ring_pts(g, 0.0)
-    pts = np.array(pts)
-    eye, tgt = np.array(best), np.array(target)
-    f, r, u = _basis(math.degrees(math.atan2(eye[0] - tgt[0], -(eye[1] - tgt[1]))),
-                     math.degrees(math.atan2(eye[2] - tgt[2], math.hypot(*(eye[:2] - tgt[:2])))))
-    d = (pts - eye) @ f  # focal from the tightest axis at 55% fill
-    nx = np.abs((pts - eye) @ r) / d
-    ny = np.abs((pts - eye) @ u) / d
-    focal = 0.92 * HALF_W / max(nx.max(), ny.max() * ASPECT)
-    focal = float(min(max(focal, 20.0), 90.0))
-    return {"canal": _spec(eye, tgt, focal)}
+    for x in np.arange(x0, x1, step):
+        for y in np.arange(y0, y1, step):
+            if not zone.contains(Point(x, y)):
+                continue
+            dist = math.hypot(hc.x - x, hc.y - y)
+            if not 70.0 <= dist <= 450.0:
+                continue
+            bear = math.atan2(hc.y - y, hc.x - x)
+            eye = (x, y, EYE_Z)
+            blk = _blocked(blds, tree, eye, (hc.x, hc.y, hh * 0.6), skip=(hero["id"],))
+            for aim in [math.radians(10.0 * k) for k in range(36)] + [bear - 0.35 * hfov, bear + 0.35 * hfov]:
+                off = (bear - aim + math.pi) % (2 * math.pi) - math.pi
+                if abs(off) > 0.62 * hfov or abs(off) < 0.12 * hfov:  # hero on one side, well inside the frame
+                    continue
+                f_need, _ = _canal_pose(np.array(eye), aim, hpts, 34.0)
+                if f_need <= 0.0:  # the eye is inside the hero's depth range
+                    continue
+                wet = _ray_len(wunion, x, y, aim, 220.0) / 220.0
+                ax, ay = math.cos(aim), math.sin(aim)
+                flank = max(_ray_len(wunion, x, y, aim + d, 120.0) for d in (-0.35, 0.35)) / 120.0
+                s = (4.0 * wet - max(0.0, 28.0 - f_need) / 6.0 + 0.8 * flank - 1.2 * blk - abs(dist - 220.0) / 500.0 - abs(abs(off) - 0.4 * hfov) / hfov
+                     - (3 if _inside_building(tree, blds, x, y, 12.0) else 0))
+                if s > best_s + 1e-9 - 3.0:  # a building crowding the near field spoils the shot
+                    wedge = Polygon([(x, y), (x + 60 * math.cos(aim - hfov), y + 60 * math.sin(aim - hfov)),
+                                     (x + 60 * math.cos(aim + hfov), y + 60 * math.sin(aim + hfov))])
+                    crowd = sum(blds[int(i)]["poly"].intersection(wedge).area for i in tree.query(wedge)
+                                if blds[int(i)]["id"] != hero["id"]) / wedge.area
+                    s -= 4.0 * crowd
+                if s > best_s + 1e-9:
+                    best, best_s = (x, y, aim), s
+    if best is None:
+        return {}
+    x, y, aim = best
+    return {"canal": _canal_spec(x, y, aim, hero, hc, focal)}
+
+
+def _canal_pose(eye, aim, pts, focal):
+    """(focal, forward) for an eye looking along `aim`, pitched so the horizon sits one third from the top of
+    the frame; the focal length (<= `focal`) is the longest that keeps `pts` within 90% of the frame."""
+    for _ in range(3):  # the pitch depends on the focal length, the fit on the pitch
+        pitch = math.atan((HALF_W / ASPECT / focal) / 3.0)
+        fwd = np.array([math.cos(aim) * math.cos(pitch), math.sin(aim) * math.cos(pitch), -math.sin(pitch)])
+        right = np.array([math.sin(aim), -math.cos(aim), 0.0])
+        up = np.cross(right, fwd)
+        rel = pts - eye
+        d = rel @ fwd
+        if d.min() <= 1.0:
+            return 0.0, fwd
+        need = 0.9 * HALF_W / max(float(np.max(np.abs(rel @ right) / d)), float(np.max(np.abs(rel @ up) / d)) * ASPECT)
+        focal = min(focal, need)
+    return focal, fwd
+
+
+def _canal_spec(x, y, aim, hero, hc, focal):
+    eye = np.array([x, y, EYE_Z])
+    pts = np.array(_ring_pts(hero["poly"], 0.0) + _ring_pts(hero["poly"], hero["height"]))
+    focal, fwd = _canal_pose(eye, aim, pts, focal)
+    focal = min(max(focal, 22.0), 40.0)
+    f2, fwd = _canal_pose(eye, aim, pts, focal)  # pitch for the final focal length
+    return _spec(eye, eye + 100.0 * fwd, focal)
 
 
 def _church_score(b):
