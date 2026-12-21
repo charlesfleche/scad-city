@@ -34,7 +34,7 @@ The same pipeline builds **the whole island of Montreal**: one area, `montreal`,
 
 ![The same from above](docs/images/island-proxy-top.png)
 
-The full detail is built for a few **showcase** tiles (`scenes/montreal/showcase.txt`, 28 tiles, 96 M triangles with the gardens and trees);
+The full detail is built for a few **showcase** tiles (`scenes/montreal/showcase.txt`, 29 tiles, 96 M triangles with the gardens and trees);
 each block is cut out of the island and rendered as a diorama, with the landmarks of `scenes/placements.usda` in place:
 
 | | |
@@ -43,8 +43,8 @@ each block is cut out of the island and rendered as a diorama, with the landmark
 | **Old Montreal and the Old Port**: Silo No. 5, the Farine Five Roses sign, the Lachine canal mouth (4 tiles). | **Downtown and Mont-Royal**: the towers, the cross and the gnome on the mountain (6 tiles). |
 | ![The Plateau and Mile End](docs/images/diorama-plateau.png) | ![The Village and the Jacques-Cartier bridge](docs/images/diorama-village.png) |
 | **The Plateau and Mile End**: the Peck building with the Ubisoft sign, the Cartier monument at the Tam-Tams (6 tiles). | **The Village**: the rainbow balls over Sainte-Catherine Est, Berri to Papineau, and the Jacques-Cartier bridge (4 tiles). |
-| ![Pointe-Saint-Charles, the CN yards and the Lachine canal](docs/images/diorama-psc.png) | ![Olympic Park](docs/images/diorama-olympic.png) |
-| **East Pointe-Saint-Charles**: the Lachine canal, the CN yards, the Turcot-side triplexes (4 tiles). | **Olympic Park**: the stadium and its tower, the Botanical Garden and the golf (4 tiles). |
+| ![Pointe-Saint-Charles: Nordelec, Bâtiment 7 and the Lachine canal](docs/images/diorama-psc.png) | ![Olympic Park](docs/images/diorama-olympic.png) |
+| **Pointe-Saint-Charles**: the Lachine canal and its basin, Nordelec (the big grey roof by the canal, centre), Bâtiment 7 (the long brick building by the CN yards, right) and the triplexes between (4 tiles). | **Olympic Park**: the stadium and its tower, the Botanical Garden and the golf (4 tiles). |
 
 What it costs, measured on a shared 12-core machine (`docs/DESIGN.md#the-whole-island-montreal`):
 
@@ -52,11 +52,11 @@ What it costs, measured on a shared 12-core machine (`docs/DESIGN.md#the-whole-i
 |---|---|---|
 | `import` the 1,435 OSM tiles (per-tile parallel) | 130 min | 3.8 GB of layers |
 | `select --keep-polygon` the island outline | 5 min | 2.7 GB |
-| `plan` (28 tiles in full, 44 as context, 531 as proxy) | 22 min | 7.3 GB |
+| `plan` (29 tiles in full, 43 as context, 531 as proxy) | 22 min | 7.3 GB |
 | open the scene (`Usd.Stage.LoadNone`): 80 k prims | 6-9 s | 1.0-1.3 GB |
 | load one showcase tile | 0.1-0.2 s | +0.1 GB |
 | hierarchy + proxies (603 tile layers) | 2 min | |
-| build the 28 showcase tiles (3,217 ninja edges, `-j 12`) | 57 min | |
+| build the 29 showcase tiles (3,217 ninja edges, `-j 12`) | 57 min | |
 | a diorama (render of one block, 2000 px) | 30 s | |
 
 ```sh
@@ -664,6 +664,10 @@ Each one is an ordinary instanced library asset with named variants.
 ![The Montrealers contact sheets](docs/images/montrealers-sheets.png)
 
 ![Hippies and punks in front of Bâtiment 7](docs/images/montrealers-batiment7.png)
+
+![The Montrealers in situ: Hasidic family in Outremont, French Plateau walker, the Tam-Tams, tourists and a calèche in Old Montreal, hippies and punks at Bâtiment 7, cyclists and an STM bus](docs/images/montrealers-in-situ.png)
+
+Close-ups of the built showcase tiles, rendered by `scripts/montrealers_figure.py` (which uses `scripts/shot.py --tiles`).
 
 Test areas: `b7.ninja` (Bâtiment 7 corner, hippies and punks); `build/osm/plateau`, `outremont`, `oldmtl` are tile folders
 (symlinks into `build/osm/montreal/`) imported with `scad-city import --area <name>`. Note that Bâtiment 7 lies just east of

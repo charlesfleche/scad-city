@@ -25,6 +25,7 @@ def main():
     ap.add_argument("--eye", required=True)
     ap.add_argument("--target", required=True)
     ap.add_argument("--focal", type=float, default=40.0)
+    ap.add_argument("--tiles", help="comma separated tiles to keep (the others of an island are deactivated: much faster)")
     ap.add_argument("-w", "--width", type=int, default=1600)
     a = ap.parse_args()
     scene = Path(f"build/{a.area}/scene/scene.usda").resolve()
@@ -39,6 +40,13 @@ def main():
     layer.subLayerPaths.append(str(scene))
     stage = Usd.Stage.Open(layer)
     stage.SetEditTarget(layer)
+    if a.tiles:
+        import json
+
+        keep = set(a.tiles.split(","))
+        for t in json.loads(Path(f"build/{a.area}/params/scene.json").read_text())["tiles"]:
+            if t not in keep:
+                stage.OverridePrim(f"/World/tiles/{t}").SetActive(False)
     usdio.add_camera_spec(stage, "/World/cameras/shot", {"eye": pt[0], "target": pt[1], "focal": a.focal, "near": 1.0, "far": 40000.0})
     stage.GetRootLayer().Save()
     render(str(out / f"{a.name}.usda"), str(out / f"{a.name}.png"), "/World/cameras/shot", a.width)

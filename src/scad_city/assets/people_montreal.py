@@ -594,6 +594,7 @@ class Spot:
 def sidewalk_people(typ, by_asset, seed, zone_name, weights, density, mix=None):
     """Walkers on both sidewalks of the streets inside the zone, in both directions."""
     ctx = context(by_asset, seed)
+    free = free_for(ctx, by_asset)  # a walker never stands on the carriageway of a cross street, nor in water
     zpoly = zone(zone_name)
     out: list[Shape] = []
     put = Spot(ctx, typ, out)
@@ -610,6 +611,8 @@ def sidewalk_people(typ, by_asset, seed, zone_name, weights, density, mix=None):
                 side = rng.choice((1, -1))
                 x, y, tx, ty = along(piece, d, side * (w / 2 + 0.9 + rng.uniform(0, 1.0)))
                 sgn = rng.choice((1, -1))
+                if not free(x, y):
+                    continue
                 put(x, y, heading(tx * sgn, ty * sgn) + rng.uniform(-6, 6), pick_weighted(rng, weights), f"gen/{typ.name}/{shape.id}/{k}/{i}")
     return out
 
@@ -693,7 +696,7 @@ def place_bohemians(typ, by_asset, seed):
     if area.is_empty:
         return out
     rng = make_rng(seed, "bohemian")
-    for c in range(7):
+    for c in range(11):
         spots = scatter(area, free, rng, 1, tries=60, taken=put.taken)
         if not spots:
             continue
