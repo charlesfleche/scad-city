@@ -914,6 +914,17 @@ def Xform "World" (
                 }
             }
         }
+
+        over "t_em01_nm01"
+        {
+            over "residential"
+            {
+                over "way_4320371"
+                {
+                    custom token city:asset = "landmark_beaver_lake"
+                }
+            }
+        }
     }
 }
 

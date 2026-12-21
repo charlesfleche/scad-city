@@ -129,6 +129,7 @@ BUILTIN = [
     ("landmarks", "RainbowBalls"),
     ("landmarks", "RainbowMasts"),
     ("landmarks", "PeckBuilding"),
+    ("landmarks", "BeaverLakePavilion"),
     ("landmarks", "GardenGnome"),
 ]
 

@@ -621,7 +621,10 @@ def _has_data(ctx, x: float, y: float, radius: float = 80.0) -> bool:
     """A fixed anchor (Tam-Tams, Bâtiment 7...) only gets its crowd when the imported data reaches it (a road nearby):
     an area or tile that merely lies around the anchor must not invent people where it has no streets."""
     p = Point(x, y)
-    return any(line.distance(p) <= radius for _, line, _, _ in ctx.roads)
+    if any(line.distance(p) <= radius for _, line, _, _ in ctx.roads):
+        return True
+    # the belvédères sit on the mountain's footpaths, which are not carriageways (ctx.roads): count them too
+    return any(r.kind == "polyline" and LineString(r.rings[0]).distance(p) <= radius for r in ctx.by_asset.get("road", []))
 
 
 def place_buskers(typ, by_asset, seed):
@@ -647,15 +650,17 @@ def place_buskers(typ, by_asset, seed):
             if free(x, y):
                 put(x, y, rng.uniform(0, 360), "tam_tam_dancer", f"gen/busker/tamtam/d{i}")
     # belvédères: a violinist and a guitarist
-    for name, vs in (("belvedere_kondiaronk", ("violinist", "guitarist")), ("belvedere_camillien_houde", ("violinist",))):
+    for name, vs in (("belvedere_kondiaronk", ("violinist", "guitarist", "bongo_sitting")), ("belvedere_camillien_houde", ("violinist", "guitarist"))):
         bx, by = anchor(name)
         if not _has_data(ctx, bx, by):
             continue
         rng = make_rng(seed, "belvedere", name)
         for i, v in enumerate(vs):
-            x, y = bx + rng.uniform(-9, 9), by + rng.uniform(-9, 9)
-            if free(x, y):
-                put(x, y, rng.uniform(0, 360), v, f"gen/busker/{name}/{i}")
+            for _ in range(20):  # the lookout is a terrace among trees and paths: retry until a spot is free
+                x, y = bx + rng.uniform(-9, 9), by + rng.uniform(-9, 9)
+                if free(x, y):
+                    put(x, y, rng.uniform(0, 360), v, f"gen/busker/{name}/{i}")
+                    break
     # park paths: the odd guitarist, violinist or bongo player
     park = zone("mont_royal_park")
     from shapely.prepared import prep
