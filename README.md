@@ -641,8 +641,6 @@ uvx ninja -f royal.ninja                        # -> build/royal/ (scenes/royal/
 
 The details (levels, draping, plinths, decks, proxies, cameras) are in [`docs/DESIGN.md`](docs/DESIGN.md#terrain).
 
-### Edit the selection
-
 ### Montrealers
 
 Small critters are placed **by neighbourhood**: hand-drawn polygons and anchor points (lat/lon, documented in
@@ -667,6 +665,8 @@ Each one is an ordinary instanced library asset with named variants.
 
 Test areas: `b7.ninja` (Bâtiment 7 corner, hippies and punks); `build/osm/plateau`, `outremont`, `oldmtl` are tile folders
 (symlinks into `build/osm/montreal/`) imported with `scad-city import --area <name>`. Note that Bâtiment 7 lies just east of
+the `psc-full` selection polygon, so `psc-full` has none of them.
+
 ### Motorways, viaducts and river bridges
 
 Elevated roads and rails are decks whose height is a smooth field over the terrain (a 4.5 % ramp up from the ground
@@ -684,8 +684,6 @@ uvx ninja -f turcot.ninja   # the Turcot interchange: viaducts, ramps, the Lachi
 ```
 
 ### Edit the selection
-
-the `psc-full` selection polygon, so `psc-full` has none of them.
 
 ```sh
 uv run scad-city select --area psc --deactivate way_47175603       # prim name, OSM id (way/123) or full path

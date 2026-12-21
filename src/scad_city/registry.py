@@ -102,12 +102,6 @@ BUILTIN = [
     ("boats", "Duck"),
     ("shoreline_props", "Pontoon"),
     ("shoreline_props", "MooredBoat"),
-    # gardens (derived from residential land, see assets/garden.py)
-    ("garden", "GardenGround"),
-    ("garden", "Bush"),
-    ("garden", "GrassTuft"),
-    ("garden", "FlowerPatch"),
-    ("garden", "YardTree"),
     # Montreal critters, placed by neighbourhood (data/montreal_zones.json)
     ("cyclists", "BikeRider"),
     ("trucks", "CityTruck"),
@@ -117,6 +111,12 @@ BUILTIN = [
     ("people_montreal", "FrenchPlateau"),
     ("people_montreal", "Bohemian"),
     ("people_montreal", "Tourist"),
+    # gardens (derived from residential land, see assets/garden.py)
+    ("garden", "GardenGround"),
+    ("garden", "Bush"),
+    ("garden", "GrassTuft"),
+    ("garden", "FlowerPatch"),
+    ("garden", "YardTree"),
     ("garden", "GardenShed"),
     ("garden", "Clothesline"),
     ("garden", "PatioSet"),

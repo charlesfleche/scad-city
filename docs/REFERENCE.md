@@ -6,7 +6,7 @@ and life, the animated sun, other areas, the command table and the USD layout.
 Contents: [Selecting by hand](#selecting-by-hand-non-destructive) ·
 [Hand-added prims](#hand-added-prims-example-the-allez-up-silos) ·
 [Power lines and street furniture](#power-lines-and-street-furniture) · [More OSM objects](#more-osm-objects-props) ·
-[Life](#life-cars-trucks-people-squirrels-cats-boats-ducks-not-in-openstreetmap) · [Animated sun](#animated-sun-sunrise-to-sunset) ·
+[Towers, large buildings, stadium, cemeteries](#towers-large-buildings-stadium-cemeteries) · [Life](#life-cars-trucks-people-squirrels-cats-boats-ducks-not-in-openstreetmap) · [Animated sun](#animated-sun-sunrise-to-sunset) ·
 [Cameras](#cameras) · [README figures](#readme-figures) ·
 [Another area](#another-area) · [Commands](#commands) · [USD structure](#usd-structure)
 
@@ -265,7 +265,7 @@ transparent sky; composite it on a color if you need one.)
 `examples/render_readme_figures.py royal royal-mountain` renders `docs/images/royal-mountain.png` (Mont-Royal from downtown) from the built `royal` scene.
 `examples/render_readme_figures.py psc [variants-church variants-residential override-nordelec]` renders the three illustrations of the README
 into `docs/images/` from the built scene, using throwaway root layers in `build/readme_figures/<area>/` (nothing in `build/<area>` or `scenes/` is
-edited): the variant grids switch the `variant` variant set of one `render` prim; the override figure builds the Nordelec from its OSM parameters
+edited): the variant grids switch the `variant` variant set of one building `render` prim; the override figure builds the Nordelec from its OSM parameters
 in a scratch directory and re-points the `render` reference at it. The other README images are copies of the `uvx ninja` renders and contact
 sheets, downscaled to 1200 px wide and palette-quantized.
 ## Another area
