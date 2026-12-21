@@ -268,10 +268,11 @@ def scene(scene_json, layers, output):
 
         terr = Terrain.load(m["terrain"])
         ground = lambda x, y: float(terr.height(x, y))
-    usdio.write_scene(output, list(layers), m["selection"], m["center"], m["radius"] * 0.5,
+    island = m.get("island")  # an island scene does not sublayer the OSM layers (the selection): they are 30 GB
+    usdio.write_scene(output, list(layers), None if island else m["selection"], m["center"], m["radius"] * 0.5,
                       {"command": argv(), "area": m["area"], "seed": m["seed"]}, focus=m.get("focus"), rect=m.get("rect"), cams=m.get("cameras"),
                       ground=ground, placements=m.get("placements"),
-                      street=_street_focus(m["selection"]) or (m["center"][0], m["center"][1], 0.0))
+                      street=(None if island else _street_focus(m["selection"])) or (m["center"][0], m["center"][1], 0.0))
 
 
 def _street_focus(selection):

@@ -38,9 +38,10 @@ def tile_files(area: str, root: str | Path = "build/osm") -> list[Path]:
     return sorted(folder.glob("t_e*.json")) if folder.is_dir() else []
 
 
-def collect_shapes(osm: OsmData, proj: Projection, seed: int) -> dict[str, list]:
+def collect_shapes(osm: OsmData, proj: Projection, seed: int, detail: bool = True) -> dict[str, list]:
     """Every element matched by an asset type (first match wins), then the invented ones
-    (`AssetType.generate`: scattered trees, lamps along roads...). Island meters."""
+    (`AssetType.generate`: scattered trees, lamps along roads...). Island meters. `detail` False skips the generated fine
+    detail (`AssetType.detail`: back gardens...), which an island only wants in its showcase tiles."""
     types = registry.all_types()
     by_asset: dict[str, list] = {n: [] for n in types}
     for el in osm.tagged_elements():
@@ -53,20 +54,21 @@ def collect_shapes(osm: OsmData, proj: Projection, seed: int) -> dict[str, list]
                     by_asset.get(s.asset, by_asset[t.name]).append(s)  # a type may hand a small element back to another type
                 break
     for t in types.values():
-        by_asset[t.name].extend(t.generate(by_asset, seed))
+        if detail or not t.detail:
+            by_asset[t.name].extend(t.generate(by_asset, seed))
     return by_asset
 
 
 def _one_tile(args) -> tuple[str, dict[str, int]]:
     """Worker: one tile JSON -> `<folder>/osm/<tile>.<ext>` (only the elements this tile owns)."""
-    src, out, seed = args
+    src, out, seed, detail = args
     tile = Path(src).stem
     data = json.loads(Path(src).read_text())
     data.setdefault("scad_city", {})["bbox"] = list(grid.tile_bbox_latlon(*grid.parse_tile_name(tile)))
     from .assets import scatter
     scatter.set_clip(grid.tile_bounds(*grid.parse_tile_name(tile)))  # scatter generators only fill this tile
     try:
-        shapes = collect_shapes(OsmData(data), grid.projection(), seed)
+        shapes = collect_shapes(OsmData(data), grid.projection(), seed, detail)
     finally:
         scatter.set_clip(None)
     owned = {a: [s for s in items if guide.owner_tile(s) == tile] for a, items in shapes.items()}
@@ -89,13 +91,15 @@ def build_osm_layer(osm_data: dict | None, folder: str | Path, area: str, seed: 
     files: list[Path] = []
     if tile_jsons:
         shutil.rmtree(folder / "osm", ignore_errors=True)
-        jobs = [(str(f), str(folder / "osm" / f"{f.stem}.{ext}"), seed) for f in tile_jsons]
+        sc = folder / "showcase.txt"  # an island: fine detail (gardens) only in the showcase tiles
+        showcase = {ln.split("#")[0].strip() for ln in sc.read_text().splitlines()} if sc.exists() else None
+        jobs = [(str(f), str(folder / "osm" / f"{f.stem}.{ext}"), seed, showcase is None or f.stem in showcase) for f in tile_jsons]
         if len(jobs) > 4:
             with ProcessPoolExecutor(max_workers=os.cpu_count()) as pool:
                 results = list(pool.map(_one_tile, jobs, chunksize=4))
         else:
             results = [_one_tile(j) for j in jobs]
-        for (_, out, _), (_, c) in zip(jobs, results):
+        for (_, out, _, _), (_, c) in zip(jobs, results):
             if c:
                 files.append(Path(out))
             for n, v in c.items():

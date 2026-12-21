@@ -71,6 +71,32 @@ tile (`grid.py`):
   just sublayer them. Opening a stage with about 1,400 sublayers is expected to work (an island run is still to be measured).
 - **An area is a selection polygon on the shared grid**: only the tiles overlapping it are built.
 
+### The whole island (`montreal`)
+
+The island of Montreal is one area, `scenes/montreal/` (about 600 land tiles of 1 km, 1,400 imported with Laval and the South
+Shore, the rest of the tile files are dropped by `select --keep-polygon "<outline of the island>"`, `island.geojson`). Measured on a shared
+12-core machine: `import` 130 min (1,435 Overpass tiles, 3.8 GB of OSM layers), `select` 5 min, `plan` 22 min and 7 GB, stage open
+6 s and 1 GB. What it took to get there, and what it costs:
+
+- **Opening the OSM layers is the wall**, not planning: USD unpacks a `.usdc` layer into about 8 times its size, so the 1,400
+  tile layers of the OSM import are 30 GB and minutes to open, and composing their prims (about 8 million, 30 million with the
+  back gardens) is worse. So nothing composes them all: `select` classifies every tile against the outline (wholly inside, wholly
+  outside, crossed) and reads only the crossed ones, `plan` reads tile by tile (`guide.read_scene(path, tiles=..., scopes=...)`: a
+  stage over the selection layer and a few tile layers, with a population mask), and the island *scene* does not sublayer the
+  OSM layers at all (the selection layer stays the place for decisions; the browsable guide hierarchy of a tile is the OSM tile layer itself, which you open
+  next to the scene when you want it).
+- **Two tiers of tiles.** `scenes/montreal/showcase.txt` names the tiles that are planned in full detail (every asset, point and
+  prop: the default `montreal.ninja` builds them). Their neighbours are read for context (streets, water and bridges at the edge)
+  but not built. All the other tiles get a tile layer that holds only the proxy (extruded footprints, terrain, water and green polygons):
+  the whole island is 10 M proxy triangles in 603 small `usda` layers. Add a tile to `showcase.txt`, `plan` again, then
+  `uvx ninja -f build/montreal/scene.ninja tile_<name>` builds it (`tiles` builds all of them: days).
+- **Fine detail is a showcase thing too**: the generated back gardens (`AssetType.detail`: lawns, grass tufts, flower patches,
+  bushes, yard trees, sheds, clotheslines) are 23 M of the 30 M OSM prims of the island, so `import` only invents them in the showcase tiles
+  when `showcase.txt` exists.
+- The scene root is assembled with one assignment of its sublayers (appending 600 layers one by one recomposed the stage each time).
+- `scripts/overview.py` renders the proxies of the whole island (relief exaggerated), `scripts/diorama.py` cuts a block of showcase tiles
+  out of the island and renders it like the small areas.
+
 ### Tile proxies and the render purpose
 
 Each tile has a child prim `proxy` (`purpose = "proxy"`, outside every payload, so it shows while the tile is not

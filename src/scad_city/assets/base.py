@@ -92,6 +92,7 @@ class AssetType:
     drape_lift: float = 0.08  # m above the terrain surface when draped (the ground itself: 0)
     tile_clip: bool = True  # aggregates: shapes are clipped to each tile (False: kept whole in the tile that owns them, e.g. wires)
     unique: bool = False  # instanced: a hand-placed landmark (one `render` prim per placement, see placements.py), not a PointInstancer
+    detail: bool = False  # generated fine detail (back gardens...): an island import (`showcase.txt` exists) only invents it in the showcase tiles
     on_water: bool = False  # True: instanced props that float (boats, ducks); `plan` drops them when not inside an active water polygon
     sample_scale: float = 1.0  # size of the sample footprints used by contact sheets
     tolerance: float = 0.12  # tessellation tolerance (m) and angular tolerance (rad)

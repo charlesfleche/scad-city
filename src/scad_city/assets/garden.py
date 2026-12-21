@@ -480,6 +480,7 @@ def _random_in(poly, rng, tries=12):
 class GardenGround(AssetType):
     name = "garden_ground"
     layer = "garden_ground"
+    detail = True
     kind = "aggregate"
     geometry = "polygon"
     variant_names = ["default"]
@@ -567,6 +568,7 @@ class GardenGround(AssetType):
 
 class _Instanced(AssetType):
     kind = "instanced"
+    detail = True
     geometry = "point"
     layer = "vegetation"
     tolerance = 0.2

@@ -292,6 +292,10 @@ def write_tile_layer(path: str | Path, tile: str, items: list[dict], proxy: dict
             rel_.targetPathList.explicitItems = [proxy_path]
         for it in items:
             prim = sdf_prim(lay, it["path"], "Xform")
+            par = prim.nameParent  # an island scene has no OSM layer to define the prim a `render` hangs under: an `over` ancestor hides the subtree
+            while par and par.specifier == Sdf.SpecifierOver:
+                par.specifier, par.typeName = Sdf.SpecifierDef, "Xform"
+                par = par.nameParent
             prim.referenceList.Add(Sdf.Reference(rel(path, it["asset"])))
             sdf_xform_ops(prim, it.get("position"), it.get("angle", 0.0), it.get("scale", 1.0))
             if it.get("variant"):
@@ -437,8 +441,9 @@ def write_scene(path: str | Path, layer_paths: list[str], selection: str | Path,
     world = UsdGeom.Xform.Define(stage, "/World")
     stage.SetDefaultPrim(world.GetPrim())
     root = stage.GetRootLayer()
-    for lp in [*([placements] if placements else []), *layer_paths, selection]:  # first = strongest
-        root.subLayerPaths.append(rel(path, lp))
+    # one assignment: appending one by one recomposes the stage (and opens every layer) each time, 600 times on an island
+    root.subLayerPaths[:] = [rel(path, lp) for lp in [*([placements] if placements else []), *layer_paths,
+                                                      *([selection] if selection else [])]]  # first = strongest
     add_cameras(stage, center, radius, focus, rect, street, cams, ground)
     add_lights(stage)
     add_backdrop(stage, center, radius, -8.0 - 0.02)
