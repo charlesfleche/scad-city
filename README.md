@@ -71,6 +71,29 @@ uv run python scripts/diorama.py --list     # the diorama blocks; `scripts/diora
 uv run python scripts/overview.py island-proxy   # the whole island from the proxies
 ```
 
+### The island in numbers
+
+Measured on the built `montreal` area (`build/montreal/scene.usda`), 2026-12-21.
+
+| | |
+|---|---|
+| Area | 523 km² inside the island outline (Île de Montréal, Île des Sœurs, Sainte-Hélène, Notre-Dame, Île Bizard) |
+| Tile grid | 1,435 tiles of 1 km × 1 km over the island's bounding box; **603** tiles inside the outline |
+| Level of detail | **29** showcase tiles in full detail, 43 read as context, 531 as proxies only |
+| OpenStreetMap input | 7.0 M nodes, 1.17 M ways, 2,283 relations: 556 k buildings, 432 k roads and paths (1.9 GB of per-tile JSON) |
+| OSM layers | 1,395 tile layers, 983 MB of `.usdc` |
+| Generated tile layers | 603 `.usda` files, 956 MB |
+| Generated assets | 23,594 asset interfaces (`.usda`) and 139,717 variant payloads (`.usdc`): 15 GB |
+| Asset library | 113 asset types, 476 named variants |
+| Stage at open (`LoadNone`) | 82 k prims; every tile, layer and asset prim is browsable |
+| Stage with the 29 showcase tiles loaded | 197 k prims (48 k meshes, 23.6 k payloads, 1,312 PointInstancers placing 698 k instances), 4 GB of memory |
+| Triangles, showcase tiles | **100.5 M**: houses 27.7 M, vegetation 22.5 M, street furniture 8.0 M, garden ground 7.3 M, vehicles 7.3 M, ground 6.9 M, people 5.7 M, utilities 4.4 M, roads 2.4 M, … |
+| Triangles, tile proxies | 10.2 M for the whole island |
+
+Triangle counts come from `uv run scad-city stats build/montreal/scene/scene.usda`. Instanced meshes are counted once per instance.
+
+The code behind it: 22.5 k lines of Python in `src/` (plus 1.9 k of tests, 587 test cases, and 0.9 k of scripts), 2.2 k lines of Markdown documentation, 103 commits.
+
 ## Why it is interesting
 
 - **The scene is edited, not regenerated blindly.** The OSM import is one USD layer, your choices are another
@@ -781,22 +804,30 @@ downscaled to 1200 px and palette-quantized.
 
 ## How this repository was made
 
-The code, docs and renders were written by Claude Code (Anthropic) in one overnight session, from a written brief
-and a few rounds of feedback from a human. Claude Opus 5.5 planned the work, reviewed it and checked the renders.
-Claude Sonnet 5.5 subagents wrote most of the code. Claude Haiku 5.5 did small jobs such as downloads.
+The code, docs and renders were written by Claude Code (Anthropic), from a written brief and a few rounds of feedback
+from a human, over two nights and a day. Claude Opus 5.5 planned the work, reviewed it and checked the renders. Claude
+Sonnet 5.5 subagents (55 of them) wrote most of the code. Claude Haiku 5.5 did small jobs such as downloads. Progress
+was reported as pull requests (#1 to #9), merged as soon as they were opened.
 
 | | Estimate |
 |---|---|
-| Elapsed time | about 10.5 h of work, from the first commit (2026-12-19, 20:07 EST) to the last (2026-12-20, 06:38 EST) |
-| Model calls | about 1,860: Opus 191, Sonnet 1,617, Haiku 51 |
-| Output tokens | about 1.57 M: Opus 0.14 M, Sonnet 1.41 M, Haiku 0.01 M |
-| Input tokens | about 205 M, almost all of them read back from the prompt cache |
-| Cost at Claude API list prices | **about US$55–60**: Sonnet about $42–49, Opus about $11–12, Haiku under $0.10 |
+| Elapsed time | from 2026-12-19, 19:55 EST to 2026-12-21, 06:10 EST; about **25.5 h** with model activity (10-minute windows with at least one call; pauses for usage limits not counted) |
+| Model calls | about 3,870: Opus 342, Sonnet 3,475, Haiku 52 |
+| Output tokens | about 3.0 M: Opus 0.24 M, Sonnet 2.76 M, Haiku 0.01 M |
+| Input tokens | about 559 M, 98 % of them read back from the prompt cache |
 
-The token counts were added up from the session logs. The cost uses the
-[API list prices](https://platform.claude.com/docs/en/about-claude/pricing) of 2026-12-20. The range comes from the
-cache-write price, which is lower for 5-minute writes than for 1-hour writes. Computer time for builds and renders is
-not included.
+Cost at the [Claude API list prices](https://platform.claude.com/docs/en/about-claude/pricing) of 2026-12-21:
+
+| Model | Output | Cache reads | Cache writes | Total |
+|---|---|---|---|---|
+| Claude Opus 5.5 ($20 out, $0.20 cache read, $8 1-hour cache write per M tokens) | $4.77 | $9.18 (45.9 M) | $10.61 (1.33 M) | **$24.56** |
+| Claude Sonnet 5.5 ($10 out, $0.10 cache read, $2.50 5-minute cache write) | $27.57 | $49.98 (499.8 M) | $23.85 (9.54 M) | **$101.40** |
+| Claude Haiku 5.5 ($0.50 out, $0.01 cache read, $0.125 cache write) | $0.01 | $0.02 | $0.02 | **$0.05** |
+| **All** | | | | **about US$126** |
+
+Uncached input is negligible (under 8 k tokens). The token counts were added up from the session logs (main session
+and every subagent, each API response counted once). Computer time for builds and renders (about 5 hours of a 12-core
+machine for the island alone: import, plan, showcase builds) is not included.
 
 ## Credits and licenses
 
