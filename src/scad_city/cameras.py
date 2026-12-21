@@ -57,7 +57,7 @@ def fit_view(points, az: float, el: float, focal: float, fill: float = 0.9, iter
 def _spec(eye, target, focal, pts=None):
     """`pts` (when given) lets the near plane move out to 40% of the closest point: only for far cameras."""
     eye, target = np.asarray(eye, float), np.asarray(target, float)
-    near, far = 1.0, 40000.0
+    near, far = 1.0, max(40000.0, 2.0 * float(np.linalg.norm(target - eye)))  # an island is seen from 80 km
     if pts is not None:
         fwd = (target - eye) / np.linalg.norm(target - eye)
         depth = (np.asarray(pts, float) - eye) @ fwd

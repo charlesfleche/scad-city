@@ -21,6 +21,54 @@ The test block is about 1.1 million triangles; the whole neighbourhood is about 
 
 ![The test block seen from the south-east: the canal, the Nordelec building, residential streets, industrial sheds](docs/images/psc-overview.png)
 
+## The island
+
+The same pipeline builds **the whole island of Montreal**: one area, `montreal`, 523 km² with the river around it
+(Île des Sœurs, Sainte-Hélène and Notre-Dame included; Laval and the South Shore cut away by the OSM outline of the island,
+`scenes/montreal/island.geojson`), 603 land tiles of 1 km. The island at a glance is built from the **tile proxies**
+(extruded footprints, terrain, water and green polygons, 10.2 M triangles, 12 s to render); the relief is exaggerated 6 times here so that Mont-Royal shows:
+
+![The island of Montreal from the tile proxies: Mont-Royal, the downtown towers, the river, Île des Sœurs, the Lachine canal](docs/images/island-proxy.png)
+
+![The same from above](docs/images/island-proxy-top.png)
+
+The full detail is built for a few **showcase** tiles (`scenes/montreal/showcase.txt`, 28 tiles, 96 M triangles with the gardens and trees);
+each block is cut out of the island and rendered as a diorama, with the landmarks of `scenes/placements.usda` in place:
+
+| | |
+|---|---|
+| ![Old Montreal, the Old Port and the Five Roses sign](docs/images/diorama-oldmtl.png) | ![Downtown, Mont-Royal, the cross and the gnome](docs/images/diorama-downtown.png) |
+| **Old Montreal and the Old Port**: Silo No. 5, the Farine Five Roses sign, the Lachine canal mouth (4 tiles). | **Downtown and Mont-Royal**: the towers, the cross and the gnome on the mountain (6 tiles). |
+| ![The Plateau and Mile End](docs/images/diorama-plateau.png) | ![The Village and the Jacques-Cartier bridge](docs/images/diorama-village.png) |
+| **The Plateau and Mile End**: the Peck building with the Ubisoft sign, the Cartier monument at the Tam-Tams (6 tiles). | **The Village**: the rainbow balls over Sainte-Catherine Est, Berri to Papineau, and the Jacques-Cartier bridge (4 tiles). |
+| ![Pointe-Saint-Charles, the CN yards and the Lachine canal](docs/images/diorama-psc.png) | ![Olympic Park](docs/images/diorama-olympic.png) |
+| **East Pointe-Saint-Charles**: the Lachine canal, the CN yards, the Turcot-side triplexes (4 tiles). | **Olympic Park**: the stadium and its tower, the Botanical Garden and the golf (4 tiles). |
+
+What it costs, measured on a shared 12-core machine (`docs/DESIGN.md#the-whole-island-montreal`):
+
+| step | time | memory |
+|---|---|---|
+| `import` the 1,435 OSM tiles (per-tile parallel) | 130 min | 3.8 GB of layers |
+| `select --keep-polygon` the island outline | 5 min | 2.7 GB |
+| `plan` (28 tiles in full, 44 as context, 531 as proxy) | 22 min | 7.3 GB |
+| open the scene (`Usd.Stage.LoadNone`): 80 k prims | 6-9 s | 1.0-1.3 GB |
+| load one showcase tile | 0.1-0.2 s | +0.1 GB |
+| hierarchy + proxies (603 tile layers) | 2 min | |
+| build the 28 showcase tiles (3,217 ninja edges, `-j 12`) | 57 min | |
+| a diorama (render of one block, 2000 px) | 30 s | |
+
+```sh
+# once: import the island tiles (build/osm/montreal/*.json, see `scad-city extract`), then the outline of the island
+uv run scad-city import --area montreal
+uv run scad-city select --area montreal --keep-polygon "$(python -c "import json;print(' '.join(f'{y},{x}' for x,y in json.load(open('scenes/montreal/island.geojson'))['geometry']['coordinates'][0][:-1]))")"
+
+uvx ninja -f montreal.ninja                 # the hierarchy, the proxies, the overview renders and the showcase tiles
+uvx ninja -f build/montreal/scene.ninja tile_t_ep00_np00 tile_t_ep00_np01   # one block: the tiles you name (put them in showcase.txt first, then `plan` again)
+uvx ninja -f montreal.ninja tiles           # every tile with all its assets: days of CPU, opt-in
+uv run python scripts/diorama.py --list     # the diorama blocks; `scripts/diorama.py downtown` renders one (also --tiles a,b,c --az --el)
+uv run python scripts/overview.py island-proxy   # the whole island from the proxies
+```
+
 ## Why it is interesting
 
 - **The scene is edited, not regenerated blindly.** The OSM import is one USD layer, your choices are another

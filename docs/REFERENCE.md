@@ -282,6 +282,12 @@ uvx ninja -f build/<name>/scene.ninja              # assets, layers, scene, shee
 
 or copy `full.ninja` (it only sets `area = <name>`) and run `uvx ninja -f <copy>.ninja`.
 
+**An island** (`scenes/<name>/showcase.txt` exists, as in `scenes/montreal/`): `plan` builds the tiles listed there in full detail, reads their
+neighbours as context and gives every other tile a proxy-only tile layer; the scene does not sublayer the OSM layers; `import` only invents the fine
+detail (`AssetType.detail`: back gardens) in the showcase tiles; the default target is the scene, `island` (proxy overview renders, `proxy_iso.png`,
+`proxy_top.png`) and `showcase` (the tiles listed). `tile_<name>` builds one tile with its assets, `tiles` all of them. Details in
+[`docs/DESIGN.md`](DESIGN.md#the-whole-island-montreal); `scripts/diorama.py` and `scripts/overview.py` render blocks and the whole island.
+
 ## Commands
 
 `scad-city --help` lists them; each one has its own `--help`.

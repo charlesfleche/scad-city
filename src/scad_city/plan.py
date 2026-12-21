@@ -218,13 +218,57 @@ class Index:
         return sorted(self.tree.query(region, predicate="intersects")) if self.tree is not None else []
 
 
+def _showcase(scene_path: Path) -> list[str] | None:
+    """The tiles listed in `<scene folder>/showcase.txt` (one name per line, `#` comments), or None when the file does not
+    exist (a small area: everything is planned in full and its default target builds everything)."""
+    f = Path(scene_path).with_name("showcase.txt")
+    if not f.exists():
+        return None
+    names = [ln.split("#")[0].strip() for ln in f.read_text().splitlines()]
+    return sorted({n for n in names if n})
+
+
+PROXY_TYPES = ("water", "ground")  # (and every building type) what the proxy of a tile outside the showcase is made of
+
+
+def _read_island(scene_path: Path, showcase: list[str], types) -> tuple["guide.SceneData", set[str]]:
+    """An island does not fit in memory (one stage over ~560 tiles = 30 GB): read the boundary, then the showcase tiles and their
+    neighbours with every feature (the neighbours give the streets, water and bridges at the edge of a showcase tile), and the other
+    tiles chunk by chunk with only what a proxy needs (buildings, water, ground). Returns (data, tiles planned in full)."""
+    base = guide.read_scene(scene_path, tiles=[])
+    files = guide.osm_tile_files(scene_path)
+    cull = Polygon(base.boundary).buffer(0)
+    land = [t for t in area_tiles(cull) if t in files]
+    full = {t for t in showcase if t in land}
+    ring = set(full)
+    for t in full:
+        i, j = grid.parse_tile_name(t)
+        ring |= {n for di in (-1, 0, 1) for dj in (-1, 0, 1) if (n := grid.tile_name(i + di, j + dj)) in land}
+    data = guide.read_scene(scene_path, tiles=sorted(ring))
+    wanted = {n for n in types if n.startswith("building") or n in PROXY_TYPES}
+    scopes = sorted({types[n].layer for n in wanted})
+    others = sorted(set(land) - ring)
+    for i in range(0, len(others), 20):
+        part = guide.read_scene(scene_path, tiles=others[i:i + 20], scopes=scopes)
+        data.shapes += [s for s in part.shapes if s.asset in wanted]
+    data.tile_files = files
+    data.layer_files = [str(scene_path), *[f for f in data.layer_files if f.endswith("keep-polygon.usdc")]]
+    print(f"island: {len(land)} land tiles, {len(full)} in full, {len(ring) - len(full)} as context, {len(others)} as proxy; {len(data.shapes)} shapes")
+    return data, full
+
+
 def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None = None) -> dict:
     """Write param specs and the inner ninja file. Returns stats (counts per type).
 
     `scene_path` is the selection layer (scenes/<area>/scene.usda). Only *active* prims with a
     `city:asset` are built; the boundary prim (or else the fetch bbox) is the slab / clip area."""
-    data = guide.read_scene(scene_path)
     types = registry.all_types()
+    showcase_names = _showcase(scene_path)
+    full = None  # island: the tiles planned in full detail (the showcase); the others get a tile layer with just the proxy
+    if showcase_names is None:
+        data = guide.read_scene(scene_path)
+    else:
+        data, full = _read_island(scene_path, showcase_names, types)
     seed = data.seed
     area = data.area
     if out_ninja is None:
@@ -261,6 +305,9 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     if rect[0] > 1.6 * rect[1]:
         center = [rc.x, rc.y]
     tile_pieces = area_tiles(cull)
+    if full is not None:
+        tile_pieces = {t: p for t, p in tile_pieces.items() if t in data.tile_files}
+    full_pieces = tile_pieces if full is None else {t: p for t, p in tile_pieces.items() if t in full}
     tb = {t: {"items": [], "instancers": [], "outs": [], "buildings": []} for t in tile_pieces}
 
     # selection (deactivation) already happened in the USD layer; aggregates are clipped per tile below,
@@ -349,8 +396,10 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
         lm_cams["lm_" + slug(ident.rsplit("/", 1)[-1])] = {"eye": [_r(v) for v in eye], "target": [_r(x), _r(y), _r(z + tz)],
                                                            "focal": float(focal), "near": 1.0, "far": 40000.0, "type": t.name}
 
-    def tile_of_shape(s: Shape) -> str | None:
+    def tile_of_shape(s: Shape, proxy: bool = False) -> str | None:
         t = grid.tile_in_path(s.prim)
+        if full is not None and t in tile_pieces and t not in full and not proxy:
+            return None  # an island tile planned as a proxy only
         if t not in tile_pieces:
             if getattr(types.get(s.asset), "unique", False):
                 return None  # a landmark of the shared placement layer in a tile this area does not build
@@ -387,7 +436,7 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                 for s in shapes:
                     if (tn := tile_of_shape(s)):
                         owned[tn].append(s)
-            for tile, pieces in tile_pieces.items():
+            for tile, pieces in full_pieces.items():
                 ox, oy = grid.origin_of_name(tile)
                 for k, piece in enumerate(pieces):
                     region = piece.buffer(MARGIN)
@@ -486,7 +535,7 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
             batches: dict[tuple[str, int], list[tuple[str, str, int]]] = defaultdict(list)
             per_tile: dict[str, list[Shape]] = defaultdict(list)
             for s in shapes:
-                if (tn := tile_of_shape(s)):
+                if (tn := tile_of_shape(s, proxy=name.startswith("building"))):
                     per_tile[tn].append(s)
             for tile, tshapes in per_tile.items():
                 ox, oy = grid.origin_of_name(tile)
@@ -514,19 +563,22 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
                     params["footprint"] = _rings([list(rel_poly.exterior.coords)[:-1]]
                                                  + [list(r.coords)[:-1] for r in rel_poly.interiors])
                     if name.startswith("building"):
-                        blds.append({"id": s.id, "type": name, "poly": poly,
-                                     "height": float(params.get("height") or 10.0)})
+                        if full is None or tile in full:
+                            blds.append({"id": s.id, "type": name, "poly": poly,
+                                         "height": float(params.get("height") or 10.0)})
                         ring = proxy.box_footprint(_local(poly, ox, oy))
                         if ring:
                             tb[tile]["buildings"].append({"ring": ring, "h": round(float(params.get("height") or FALLBACK_HEIGHT), 1),
                                                           "c": proxy.BUILDING_COLORS.get(name, proxy.DEFAULT_BUILDING_COLOR),
                                                           "z": [_r(z0 - 0.3), _r(z1)]})
-                        fr = street_front(poly, streets)
+                        fr = street_front(poly, streets) if full is None or tile in full else None
                         if fr:
                             for k in ("front_pt", "side_pt"):
                                 if k in fr:
                                     fr[k] = [_r(fr[k][0] - c.x), _r(fr[k][1] - c.y)]
                             params.update(fr)
+                    if full is not None and tile not in full:
+                        continue  # proxy only
                     if getattr(t, "view", None):  # a hero building (landmark_peck): its own close-up camera
                         landmark_camera(t, s.prim, c.x, c.y, z1, 0.0)
                     spec = {"type": name, "key": key, "kind": t.kind, "seed": seed, "tile": tile,
@@ -584,9 +636,10 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
         lf = build / "scene" / "tiles" / f"{tile}.usda"
         layer_files.append(str(lf))
         tile_outs = tb[tile]["outs"] + [lib_outs[n] for n in sorted(tile_libs[tile])]
-        edges.append(f"build {lf}: tile {mp} | {core}" + (f" {tfile}" if terr is not None else "")
-                     + (f" || {' '.join(tile_outs)}" if tile_outs else "") + "\n")
-        edges.append(f"build tile_{tile}: phony {lf}\n")
+        # the tile layer only points at the asset files (payloads, unloaded until the artist loads them): it does not wait for them,
+        # so the whole hierarchy of an island can be built without any asset. `tile_<name>` = the layer + all its assets.
+        edges.append(f"build {lf}: tile {mp} | {core}" + (f" {tfile}" if terr is not None else "") + "\n")
+        edges.append(f"build tile_{tile}: phony {lf} {' '.join(tile_outs)}\n")
         tile_targets.append(f"tile_{tile}")
     civic_polys = sorted((Polygon(g.rings[0]) for g in culled.get("building_civic", [])), key=lambda p: -p.area)
     # many civic buildings: look at the largest one that is not a huge slab (church/school, not an arena)
@@ -600,7 +653,7 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
     sj = build / "params" / "scene.json"
     write_json_if_changed(sj, {"area": area, "seed": seed, "center": [_r(v) for v in center],
                                "radius": _r(radius), "rect": rect, "focus": focus, "cameras": cameras,
-                               "tiles": list(tile_pieces), "selection": str(scene_path),
+                               "tiles": list(tile_pieces), "selection": str(scene_path), "island": full is not None,
                                "terrain": str(tfile) if terr is not None else None,
                                "placements": str(_pl) if (_pl := placements_mod.path_for(scene_path)).exists() else None})
     scene = build / "scene" / "scene.usda"
@@ -618,6 +671,13 @@ def plan(scene_path: Path, out_ninja: Path | None = None, depfile: Path | None =
         edges.append(f"build {out}: render {scene} | {asset_deps} {src}\n  camera = /World/cameras/{cam}\n"
                      f"  width = 1600\n")
         all_targets.append(str(out))
+    # the overview seen from the tile proxies only (no assets needed): the top and a 3/4 view of the whole area
+    proxy_edges, proxy_pngs = [], []
+    for cam in ("iso", "top"):
+        out = build / "renders" / f"proxy_{cam}.png"
+        proxy_edges.append(f"build {out}: render_proxy {scene}\n  camera = /World/cameras/{cam}\n  width = 2400\n")
+        proxy_pngs.append(str(out))
+    edges += proxy_edges + [f"build island: phony {' '.join(proxy_pngs)}\n"]
     # the selection layer seen from above with the flat guides on (review the selection as an image)
     selview = build / "selection" / "view.usda"
     edges.append(f"build {selview}: selview {sj} | {core} {src}\n")
@@ -678,6 +738,10 @@ rule render
 rule selview
   command = {CMD} selection-view $in -o $out
   description = SELECTION VIEW $out
+rule render_proxy
+  command = {CMD} render $in -o $out --camera $camera -w $width --proxy
+  description = RENDER (proxy) $out
+  pool = gpu
 rule render_guides
   command = {CMD} render $in -o $out --camera $camera -w $width --guides
   description = RENDER (guides) $out
@@ -697,7 +761,13 @@ rule stats
   command = {CMD} stats $in > $out
   description = STATS $out
 """
-    footer = f"build all: phony {' '.join(all_targets)}\ndefault all\n"
+    footer = f"build all: phony {' '.join(all_targets)}\n"
+    showcase = sorted(full) if full is not None else None
+    if showcase is None:
+        footer += "default all\n"
+    else:  # an island: the hierarchy (all tile layers = proxies), the proxy overview and the showcase tiles. The full build is opt-in.
+        footer += f"build showcase: phony {' '.join('tile_' + t for t in showcase)}\n"
+        footer += f"default {scene} island showcase\n"
     write_if_changed(out_ninja, header + "".join(edges) + footer)
 
     if depfile:
@@ -705,5 +775,7 @@ rule stats
         files = sorted(str(p.relative_to(Path.cwd())) if p.is_relative_to(Path.cwd()) else str(p)
                        for p in pkg.rglob("*.py"))
         dem = f" {terrain_mod.DEFAULT_PATH}" if terr is not None else ""
-        write_if_changed(depfile, f"{out_ninja}: " + " ".join(_rel(f) for f in data.layer_files) + " " + " ".join(files) + dem + "\n")
+        extra = [str(Path(scene_path).with_name("showcase.txt"))] if full is not None else []
+        write_if_changed(depfile, f"{out_ninja}: " + " ".join(_rel(f) for f in [*data.layer_files, *data.tile_files.values(), *extra])
+                         + " " + " ".join(files) + dem + "\n")
     return counts

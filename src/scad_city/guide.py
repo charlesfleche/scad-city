@@ -327,6 +327,7 @@ class SceneData:
     boundary: list[tuple[float, float]] | None = None  # ring, local meters
     layer_files: list[str] = field(default_factory=list)  # every layer of the composed stage
     shapes: list[Shape] = field(default_factory=list)
+    tile_files: dict[str, str] = field(default_factory=dict)  # island: every tile layer of the OSM layer (a plan dependency)
 
 
 def osm_meta(stage: Usd.Stage) -> dict:
@@ -360,15 +361,58 @@ def layer_prims(stage: Usd.Stage, layer_name: str):
                 yield p, origin
 
 
-def read_scene(path: str | Path, geometry_only: bool = False) -> SceneData:
+def osm_tile_files(path: str | Path) -> dict[str, str]:
+    """{tile: tile layer file} of the OSM layer (`osm.usda`) under the selection layer `path`, read without composing."""
+    root = Sdf.Layer.FindOrOpen(str(path))
+    base = Path(root.realPath).parent
+    for p_ in root.subLayerPaths:
+        osm = Sdf.Layer.FindOrOpen(str(base / p_))
+        if osm and "origin" in usdio._from_usd(osm.customLayerData.get(usdio.META_KEY, {})):
+            sub = Path(osm.realPath).parent
+            return {Path(q).stem: str((sub / q).resolve()) for q in osm.subLayerPaths}
+    return {}
+
+
+def _tiles_stage(root: Sdf.Layer, sess, tiles: list[str], scopes: list[str] | None) -> Usd.Stage:
+    """A stage over the selection layer's own opinions and only these tile layers (not the other ~1,400 of an island: opening
+    them all takes 30 GB and minutes). `scopes`: also compose only these layer scopes (`roads`, `residential`...) of the tiles."""
+    base = Path(root.realPath).parent
+    files = osm_tile_files(root.realPath)
+    osm_files, meta_layer = set(), Sdf.Layer.CreateAnonymous("osm-meta")  # (the OSM layer's metadata, without its 1,400 sublayers)
+    for p_ in root.subLayerPaths:
+        l = Sdf.Layer.FindOrOpen(str(base / p_))
+        if l and "origin" in usdio._from_usd(l.customLayerData.get(usdio.META_KEY, {})):
+            osm_files.add(str((base / p_).resolve()))
+            meta_layer.customLayerData = l.customLayerData
+    lay = Sdf.Layer.CreateAnonymous()
+    lay.TransferContent(root)
+    if (w := lay.GetPrimAtPath("/World")) and w.specifier != Sdf.SpecifierDef:
+        w.specifier = Sdf.SpecifierDef  # (the tile layers define it; with none, `/World/boundary` would not be traversed)
+    subs = [str((base / p_).resolve()) for p_ in root.subLayerPaths]
+    lay.subLayerPaths[:] = [f for f in subs if f not in osm_files] + [files[t] for t in tiles] + [meta_layer.identifier]  # the selection stays stronger than the OSM
+    mask = Usd.StagePopulationMask()
+    mask.Add("/World/boundary")
+    for t in tiles:
+        for sc in ([*scopes, "landmarks"] if scopes else [None]):
+            mask.Add(f"/World/tiles/{t}" + (f"/{sc}" if sc else ""))
+    return Usd.Stage.OpenMasked(lay, sess, mask) if sess else Usd.Stage.OpenMasked(lay, mask)
+
+
+def read_scene(path: str | Path, geometry_only: bool = False, tiles: list[str] | None = None,
+               scopes: list[str] | None = None) -> SceneData:
     """Compose `path` (a selection layer, or osm.usda itself) and read every active prim that has
     a `city:asset` into a Shape (island meters); inactive prims (and their children) are skipped by USD itself.
+    `tiles` (and `scopes`, the layer scopes wanted in them): compose only those, selection included: an island does not fit in memory.
     Polygon and line prims store tile-local coordinates (their own Xform must stay identity: edit the
     outline); a point's position is its composed Xform translation, so moving it in usdview works."""
     from . import placements
 
     sess = placements.session_layer_for(path)  # scenes/placements.usda (manual layer) is the strongest opinion
-    stage = Usd.Stage.Open(Sdf.Layer.FindOrOpen(str(path)), sess) if sess else Usd.Stage.Open(str(path))
+    root = Sdf.Layer.FindOrOpen(str(path))
+    if tiles is not None:
+        stage = _tiles_stage(root, sess, tiles, scopes)
+    else:
+        stage = Usd.Stage.Open(root, sess) if sess else Usd.Stage.Open(str(path))
     meta = osm_meta(stage)
     data = SceneData(tuple(meta["origin"]), int(meta.get("seed", 0)), meta.get("area", "area"), meta.get("bbox"))
     data.layer_files = [l.realPath for l in stage.GetLayerStack() if l.realPath]

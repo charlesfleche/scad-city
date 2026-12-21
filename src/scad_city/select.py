@@ -30,6 +30,7 @@ from .geo import Projection
 POLYGON, MANUAL = "keep-polygon", "manual"
 POLYGON_LAYER = "keep-polygon.usdc"  # generated sublayer next to scene.usda: every deactivation `--keep-polygon` authors
 BOUNDARY = "/World/boundary"
+TILE_REACH = 300.0  # m: features of a tile (footprints, props) stay within this of its square, except the water polygons
 FOOTPRINT_TOLERANCE = 0.3  # m: a footprint must lie inside the polygon within this margin
 
 
@@ -52,14 +53,13 @@ def _ensure(path: Path):
         osm = existing_osm_layer(path.parent)
         if osm is None:
             raise ValueError(f"{path.parent}/osm.usda not found: run `scad-city import --area {path.parent.name} --bbox ...` first")
-        stage = Usd.Stage.CreateNew(str(path))
-        UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
-        UsdGeom.SetStageMetersPerUnit(stage, 1.0)
-        layer = stage.GetRootLayer()
+        layer = Sdf.Layer.CreateNew(str(path))  # no Usd.Stage here: opening one would compose every prim of an island
+        layer.pseudoRoot.SetInfo("upAxis", "Z")
+        layer.pseudoRoot.SetInfo("metersPerUnit", 1.0)
         layer.subLayerPaths.append(f"./{osm.name}")
         layer.defaultPrim = "World"
         layer.comment = "Selection layer: opinions about osm.usda (active=false, city:<param> overrides, hand-added prims)."
-        stage.GetRootLayer().Save()
+        layer.Save()
 
 
 def _stage(path: Path) -> Usd.Stage:
@@ -196,24 +196,44 @@ def keep_polygon(layer: Sdf.Layer, text: str) -> list[str]:
     poly = _polygon_layer(layer)
     poly.Clear()
     # re-read after clearing so every prim not manually deactivated is considered
-    shapes = guide.read_scene(path, geometry_only=True).shapes
     prepared = shapely.prepared.prep(region)
     grown = shapely.prepared.prep(region.buffer(FOOTPRINT_TOLERANCE))
-    kept, outside = [], []
-    for s in shapes:
-        spec = _spec(layer, s.prim)
-        manual = spec is not None and ("active" in spec.ListInfoKeys() or spec.specifier == Sdf.SpecifierDef)
-        # manual decisions and hand-added prims (defined in this layer) are never removed by the polygon
-        (kept if manual or _inside(s, region, prepared, grown) else outside).append(s.prim)
-    out_n = _deactivate_coarsest(poly, kept, outside)
+    # An island does not fit in memory: tiles wholly inside the polygon are kept and tiles wholly outside are dropped
+    # without reading them; only the tiles the outline crosses (and the ones with manual opinions) are read shape by shape.
+    kept, outside, drop_tiles, read, n_shapes = [], [], [], [], 0
+    osm_layer = _osm_layer(layer)[0]
+    manual_tiles = {grid.tile_in_path(str(r.path)) for r in (layer.GetPrimAtPath("/World/tiles").nameChildren
+                                                              if layer.GetPrimAtPath("/World/tiles") else [])}
+    for sub in osm_layer.subLayerPaths:
+        t = Path(sub).stem
+        x0, y0, x1, y1 = grid.tile_bounds(*grid.parse_tile_name(t))
+        near = shapely.geometry.box(x0, y0, x1, y1).buffer(TILE_REACH)
+        if t in manual_tiles or not prepared.contains(near) and prepared.intersects(near):
+            read.append(t)
+        elif not prepared.intersects(near):
+            lay = Sdf.Layer.FindOrOpen(str(Path(osm_layer.realPath).parent / sub))
+            tp = lay.GetPrimAtPath(f"/World/tiles/{t}") if lay else None
+            if tp and "water" in tp.nameChildren and len(tp.nameChildren["water"].nameChildren):
+                read.append(t)  # it may own a huge water polygon (the river) that reaches into the area
+            else:
+                drop_tiles.append(f"/World/tiles/{t}")
+    for i in range(0, len(read), 8):  # a few tiles at a time
+        shapes = guide.read_scene(path, geometry_only=True, tiles=read[i:i + 8]).shapes
+        n_shapes += len(shapes)
+        for s in shapes:
+            spec = _spec(layer, s.prim)
+            manual = spec is not None and ("active" in spec.ListInfoKeys() or spec.specifier == Sdf.SpecifierDef)
+            # manual decisions and hand-added prims (defined in this layer) are never removed by the polygon
+            (kept if manual or _inside(s, region, prepared, grown) else outside).append(s.prim)
+    out_n = _deactivate_coarsest(poly, kept, outside, drop_tiles)
     poly.Save()
     write_boundary(layer, ring)
     usdio.set_layer_meta(layer, {"keep_polygon": text})
     layer.Save()
-    return [f"{path}: kept {len(kept)} of {len(shapes)} features, {out_n} deactivation opinions (replaced {cleared} earlier polygon deactivations)"]
+    return [f"{path}: kept {len(kept)} of {n_shapes} features read in {len(read)} tiles ({len(drop_tiles)} tiles dropped unread), {out_n} deactivation opinions (replaced {cleared} earlier polygon deactivations)"]
 
 
-def _deactivate_coarsest(layer: Sdf.Layer, kept: list[str], outside: list[str]) -> int:
+def _deactivate_coarsest(layer: Sdf.Layer, kept: list[str], outside: list[str], drop_tiles: list[str] = ()) -> int:
     """Deactivate each outside feature at the coarsest prim holding no kept feature: its whole tile
     (/World/tiles/<tile>), else its layer scope (/World/tiles/<tile>/<layer>), else the feature itself.
     Returns the number of opinions authored."""
@@ -222,7 +242,7 @@ def _deactivate_coarsest(layer: Sdf.Layer, kept: list[str], outside: list[str]) 
 
     keep_tiles = {key(p, 3) for p in kept}
     keep_scopes = {key(p, 4) for p in kept}
-    todo = set()
+    todo = set(drop_tiles)
     for p in outside:
         t, sc = key(p, 3), key(p, 4)
         todo.add(t if t not in keep_tiles else sc if sc not in keep_scopes else p)

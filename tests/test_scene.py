@@ -601,3 +601,31 @@ def test_keep_polygon_far_away_drops_the_tile(area, cli):
     from scad_city import select as sel_mod
     sel_mod.write_view(area / "view.usda", area / "scenes/unit/scene.usda")
     assert _active(Usd.Stage.Open(str(area / "view.usda")), "way_1")
+
+
+def test_island_mode_plans_the_showcase_in_full_and_the_rest_as_proxy(planned, cli):
+    root, _ = planned
+    show = root / "scenes/unit/showcase.txt"
+    show.write_text("# no showcase tile: the whole area is a proxy\n")
+    cli("plan", "scenes/unit/scene.usda")
+    tile = _items(root)
+    assert tile["items"] == [] and tile["instancers"] == []  # no render prims, no points: just the proxy
+    assert tile["proxy"]["buildings"] and tile["proxy"]["ground"]
+    ninja = (root / "build/unit/scene.ninja").read_text()
+    assert "default build/unit/scene/scene.usda island showcase" in ninja and "proxy_top.png" in ninja
+    show.write_text(f"{TILE}\n")
+    cli("plan", "scenes/unit/scene.usda")
+    tile = _items(root)
+    assert tile["items"] and tile["instancers"]  # the showcase tile is planned in full
+    assert f"build showcase: phony tile_{TILE}" in (root / "build/unit/scene.ninja").read_text()
+    sc = json.loads((root / "build/unit/params/scene.json").read_text())
+    assert sc["island"] is True
+
+
+def test_read_scene_of_some_tiles_matches_the_whole_stage(planned):
+    root, _ = planned
+    whole = guide.read_scene(root / "scenes/unit/scene.usda")
+    part = guide.read_scene(root / "scenes/unit/scene.usda", tiles=[TILE])
+    key = lambda d: sorted((s.prim, round(s.rings[0][0][0], 3)) for s in d.shapes)
+    assert key(part) == key(whole) and part.boundary == whole.boundary  # the selection still applies, and the boundary is read
+    assert guide.read_scene(root / "scenes/unit/scene.usda", tiles=[]).shapes == []

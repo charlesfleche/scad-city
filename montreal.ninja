@@ -1,0 +1,6 @@
+# `uvx ninja -f montreal.ninja` builds the hierarchy of the whole island of Montreal (a few minutes), the tile proxies, the island overview renders
+# (build/montreal/renders/proxy_*.png) and the showcase tiles of scenes/montreal/showcase.txt, into build/montreal/.
+# Everything else is opt-in: `uvx ninja -f montreal.ninja tiles` builds all ~550 land tiles (about a day); one tile or a block:
+#   uvx ninja -f build/montreal/scene.ninja -j 12 tile_t_ep00_np00 tile_t_ep01_np00
+area = montreal
+include area.ninja

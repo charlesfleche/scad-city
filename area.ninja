@@ -45,4 +45,12 @@ rule inner_gif
   pool = console
 build sun_gif: inner_gif $inner_ninja
 
+# Opt-in: every tile with all its assets (`uvx ninja -f montreal.ninja tiles`: the whole island takes hours, one tile: `tile_t_ep00_np00`
+# in the inner ninja, see README). An island's default `scene` builds only the hierarchy, the proxies and the showcase tiles.
+rule inner_tiles
+  command = uvx ninja -f $in tiles
+  description = NINJA tiles $in
+  pool = console
+build tiles: inner_tiles $inner_ninja
+
 default scene
