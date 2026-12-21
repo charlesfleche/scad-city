@@ -42,12 +42,12 @@
   ]
  },
  "psc": {
-  "title": "Pointe-Saint-Charles and the Lachine Canal",
+  "title": "Pointe-Saint-Charles: Nordelec, Batiment 7 and the Lachine canal",
   "tiles": [
-   "t_ep01_nm04",
    "t_ep01_nm03",
-   "t_ep02_nm04",
-   "t_ep02_nm03"
+   "t_ep01_nm02",
+   "t_ep02_nm03",
+   "t_ep02_nm02"
   ]
  },
  "olympic": {

@@ -37,7 +37,7 @@ def load_blocks() -> dict[str, dict]:
     return json.loads(f.read_text()) if f.exists() else {}
 
 
-def build_stage(root: Path, scene: Path, keep: list[str], all_tiles: list[str], cam: dict, name: str) -> Path:
+def build_stage(root: Path, scene: Path, keep: list[str], all_tiles: list[str], cam: dict, name: str, stray=None) -> Path:
     out = root / f"{name}.usda"
     layer = Sdf.Layer.CreateNew(str(out))
     layer.subLayerPaths.append(str(scene))
@@ -48,8 +48,63 @@ def build_stage(root: Path, scene: Path, keep: list[str], all_tiles: list[str], 
         if t not in ks:
             stage.OverridePrim(f"/World/tiles/{t}").SetActive(False)
     usdio.add_camera_spec(stage, "/World/cameras/diorama", cam)
+    if stray is not None and not stray.is_empty:
+        print(f"{name}: {cut_strays(stage, keep, stray)} triangles of a stray piece of the island polygon hidden")
     stage.GetRootLayer().Save()
     return out
+
+
+def stray_pieces(area: str, tiles: list[str], min_frac: float = 0.05):
+    """Small pieces of the island polygon that the block cut leaves disconnected from the main body (a lobe of the shore
+    that dips back into the block): they would float as a tiny slab of water. Returns a shapely geometry (island meters) or None."""
+    import re
+
+    from shapely.geometry import Polygon, box
+    from shapely.ops import unary_union
+
+    sel = Path("scenes") / area / "scene.usda"
+    m = re.search(r'keep_polygon = "([^"]+)"', sel.read_text()) if sel.exists() else None
+    if not m:
+        return None
+    proj = grid.projection()
+    island = Polygon([proj.to_local(*map(float, p.split(","))) for p in m.group(1).split()]).buffer(0)
+    region = unary_union([box(*grid.tile_bounds(*grid.parse_tile_name(t))) for t in tiles])
+    cut = island.intersection(region)
+    comps = list(getattr(cut, "geoms", [cut]))
+    if len(comps) < 2:
+        return None
+    big = max(c.area for c in comps)
+    small = [c for c in comps if c.area < min_frac * big]
+    return unary_union(small).buffer(2.0) if small else None
+
+
+def cut_strays(stage: Usd.Stage, keep: list[str], stray) -> int:
+    """Hole out (UsdGeom.Mesh holeIndices) the triangles of the kept tiles whose centroid lies in `stray`."""
+    import shapely
+    from pxr import UsdGeom, Vt
+
+    n = 0
+    for t in keep:
+        tile = stage.GetPrimAtPath(f"/World/tiles/{t}")
+        ox, oy, _ = UsdGeom.Xformable(tile).ComputeLocalToWorldTransform(0).ExtractTranslation()
+        for p in Usd.PrimRange(tile):
+            if not p.IsA(UsdGeom.Mesh):
+                continue
+            m = UsdGeom.Mesh(p)
+            pts = np.asarray(m.GetPointsAttr().Get(), dtype=np.float64)
+            cnt = np.asarray(m.GetFaceVertexCountsAttr().Get())
+            if len(pts) == 0 or not len(cnt) or (cnt != 3).any():
+                continue
+            xy = pts[:, :2] + (ox, oy)
+            if not shapely.intersects_xy(stray, xy[:, 0], xy[:, 1]).any():
+                continue
+            idx = np.asarray(m.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)
+            c = xy[idx].mean(1)
+            holes = np.flatnonzero(shapely.contains_xy(stray, c[:, 0], c[:, 1]))
+            if len(holes):
+                m.GetHoleIndicesAttr().Set(Vt.IntArray.FromNumpy(holes.astype(np.int32)))
+                n += len(holes)
+    return n
 
 
 def crop_to_content(png: Path, pad: int = 40, tol: int = 8):
@@ -114,10 +169,13 @@ def main():
     eye, target = np.array(eye), np.array(target)
     eye[:2] += shift
     target[:2] += shift
-    cam = {"eye": [float(v) for v in eye], "target": [float(v) for v in target], "focal": focal, "near": 10.0, "far": 40000.0}
+    # a far camera does not need a near plane at 10 m: the water layers are stacked 1-2 cm apart and z-fight (streaks) with a deep depth range
+    near = max(10.0, 0.4 * float(np.min(np.linalg.norm(pts - eye, axis=1))))
+    cam = {"eye": [float(v) for v in eye], "target": [float(v) for v in target], "focal": focal,
+           "near": near, "far": 40000.0}
     root = build / "dioramas"
     root.mkdir(parents=True, exist_ok=True)
-    stage_file = build_stage(root, scene, tiles, sj["tiles"], cam, name)
+    stage_file = build_stage(root, scene, tiles, sj["tiles"], cam, name, stray_pieces(a.area, tiles))
     png = root / f"{name}.png"
     render(str(stage_file), str(png), "/World/cameras/diorama", a.width)
     crop_to_content(png)
