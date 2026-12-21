@@ -1,5 +1,7 @@
 # scad-city
 
+**Presentation:** [charlesfleche.github.io/scad-city/presentation](https://charlesfleche.github.io/scad-city/presentation/) (in the repo: [`presentation/index.html`](presentation/index.html), a self-contained slide deck, no build step).
+
 A procedural toy-diorama city, built from OpenStreetMap and delivered as an [OpenUSD](https://openusd.org) scene.
 
 ![A residential street of Pointe-Saint-Charles: brick triplexes with outside staircases, trees, cars, people, poles and wires](docs/images/hero-street.png)

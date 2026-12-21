@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>scad-city: procedural Montreal, OpenStreetMap to OpenUSD</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="viewport"><div id="stage">
+<section class="slide title-slide" id="title" data-title="scad-city">
+<img class="bg" src="img/hero-street.jpg" alt="A residential street of Pointe-Saint-Charles rendered from the generated USD scene">
+<div class="txt"><h1><span class="logo">scad</span>-city</h1>
+<p class="sub">Montreal, procedurally.<br>OpenStreetMap &rarr; OpenUSD, in a toy-diorama style.</p>
+<p class="note" style="margin-top:50px">Python generates the geometry.<br>One USD data model carries it from the map to the render.</p>
+<p class="note" style="margin-top:60px"><span class="kbd">&larr;</span> <span class="kbd">&rarr;</span> or click to navigate &middot; <span class="kbd">F</span> fullscreen<br>github.com/charlesfleche/scad-city</p></div></section>
+<section class="slide " id="pipeline" data-title="The whole pipeline"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"></span></div><h2>From a map extract to a rendered city, in nine steps</h2><div class="pipe"><div class="pstep  r" style="grid-column:1;grid-row:1"><div class="n">1</div><h4>OSM extract</h4><p>Geofabrik <b>PBF</b> cut into one Overpass-JSON file per 1&nbsp;km tile</p><div class="f">scad-city extract<br>build/osm/&lt;area&gt;/&lt;tile&gt;.json</div></div><div class="pstep p-usd r" style="grid-column:2;grid-row:1"><div class="n">2</div><h4>Import</h4><p>One USD layer per tile: a prim per OSM element + flat <b>guide</b> polygons</p><div class="f">scenes/&lt;area&gt;/osm.usda<br>osm/&lt;tile&gt;.usdc</div></div><div class="pstep p-usd r" style="grid-column:3;grid-row:1"><div class="n">3</div><h4>Selection</h4><p><b>Non-destructive</b>: <code>active=false</code> overs, keep-polygon, parameter overrides</p><div class="f">scenes/&lt;area&gt;/scene.usda<br>keep-polygon.usdc</div></div><div class="pstep  d" style="grid-column:4;grid-row:1"><div class="n">4</div><h4>Plan</h4><p>Tiles, <b>terrain</b> (DEM), seeded randomization &rarr; params + ninja graph</p><div class="f">build/&lt;area&gt;/params/**.json<br>build/&lt;area&gt;/scene.ninja</div></div><div class="pstep p-code l" style="grid-column:4;grid-row:2"><div class="n">5</div><h4>Asset generation</h4><p><b>build123d</b> &rarr; meshes: variants, payloads, PointInstancers</p><div class="f">assets/&lt;type&gt;/&lt;key&gt;.usda<br>+ &lt;key&gt;.vN.usdc</div></div><div class="pstep p-usd l" style="grid-column:3;grid-row:2"><div class="n">6</div><h4>Tile layers &amp; proxies</h4><p>One layer per tile: <code>render</code> prims, instancers, <b>proxy</b>; the scene root stacks them</p><div class="f">scene/tiles/&lt;tile&gt;.usda<br>scene/scene.usda</div></div><div class="pstep p-usd l" style="grid-column:2;grid-row:2"><div class="n">7</div><h4>Manual placements</h4><p>Strongest layer: landmarks, overs, a <b>third-party OBJ</b> composed as is</p><div class="f">scenes/placements.usda</div></div><div class="pstep p-out d" style="grid-column:1;grid-row:2"><div class="n">8</div><h4>Render</h4><p><b>usdrecord</b> (Storm): scene cameras, contact sheets, sun, dioramas</p><div class="f">build/&lt;area&gt;/renders/*.png</div></div><div class="regen" style="grid-row:3"><div class="n">9</div><h4>Regeneration</h4>
+<p><b>Metadata on the prims</b> (<code>city:*</code>, <code>customData["scad_city"]</code>, layer <code>command</code> + params) makes every file self-describing: ninja re-runs only the edges whose inputs changed, and <code>scad-city regen FILE</code> replays one file.</p></div></div><div class="legend"><span class="tag usd">USD layer</span><span class="tag tcode">Python / build123d code</span><span class="pill" style="font-size:20px">ninja: one node per asset</span></div></section>
+<section class="slide " id="two-ideas" data-title="Two ideas"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"></span></div><h2>Two ideas run through every step</h2>
+<div class="cards" style="grid-template-columns:1fr 1fr;margin-top:30px">
+<div class="card"><span class="tag tcode">CODE</span><h3 style="margin-top:14px">The geometry is generated</h3>
+<p>Every asset is a <b>Python class</b>: build123d solids, shapely footprints, numpy meshes.<br>No hand-modelled geometry, no textures: vertex colors only.</p>
+<p class="note">&rarr; step 5, and a dedicated slide</p></div>
+<div class="card"><span class="tag usd">USD</span><h3 style="margin-top:14px">One data model, start to finish</h3>
+<p>The map, the decisions, the geometry, the landmarks and even the rebuild metadata are <b>USD layers</b>, composed, never converted.<br>Edit one opinion; rebuild one asset.</p>
+<p class="note">&rarr; steps 2&ndash;9, and a dedicated slide</p></div></div>
+<p class="lead" style="margin-top:46px">Look for the <span class="tag tcode">CODE</span> and <span class="tag usd">USD</span> badges in the top bar.</p></section>
+<section class="slide " id="extract" data-title="OSM extract"><div class="strip"><span class="on">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"></span></div><h2><small>1 &middot; OSM extract</small>A PBF extract becomes 1 km tile files</h2><div class="cols c12"><div class="col"><div class="tilegrid"><div class="">ep00_nm02</div><div class="">ep01_nm02</div><div class="">ep02_nm02</div><div class="">ep03_nm02</div><div class="">ep04_nm02</div><div class="">ep00_nm03</div><div class="hot">ep01_nm03</div><div class="">ep02_nm03</div><div class="">ep03_nm03</div><div class="">ep04_nm03</div><div class="">ep00_nm04</div><div class="">ep01_nm04</div><div class="">ep02_nm04</div><div class="">ep03_nm04</div><div class="">ep04_nm04</div></div><ul class="small"><li>Geofabrik PBF of Quebec: <b>1.2&nbsp;GB</b></li>
+<li><b>1,435</b> tiles of 1&nbsp;km on <em>one island-wide grid</em>, origin on Mont-Royal</li>
+<li>Tile <code>t_ep01_nm03</code> = 1&nbsp;km east, 3&nbsp;km south</li>
+<li>Same format as an Overpass answer: bbox downloads (<code>download</code>) work too</li></ul></div><div class="col"><div class="code sm"><div class="bar">shell</div><pre data-lang="sh">uv run scad-city extract \
+    --pbf build/osm/pbf/quebec-latest.osm.pbf --area montreal</pre></div><div class="code sm"><div class="bar">build/osm/montreal/t_ep01_nm03.json  (an element of the tile)</div><pre data-lang="json">{"type":"relation","id":5182708,
+ "members":[{"type":"way","ref":122146522,"role":"outer"}],
+ "tags":{"building":"office","building:levels":"4",
+         "name":"Le Nordelec","type":"multipolygon"}}</pre></div><div class="code sm"><div class="bar">scenes/montreal/osm.usda  (what the next step writes)</div><pre data-lang="usda">customLayerData = { dictionary scad_city = {
+    string area = "montreal"
+    string origin = "[45.5048, -73.5874]"     # Mont-Royal
+    double tile_size = 1000
+    int tiles = 1395 } }
+subLayers = [ @./osm/t_em01_nm05.usdc@, @./osm/t_em02_nm05.usdc@, ... ]</pre></div></div></div></section>
+<section class="slide " id="import" data-title="Import: guide layer"><div class="strip"><span class="">1 Extract</span><span class="on">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>2 &middot; Import</small>Import: every OSM element becomes a prim with a guide</h2><div class="cols c12"><div class="col"><figure class=""><img src="img/guide-psc.jpg" alt="The imported layer of Pointe-Saint-Charles, guides only (&lt;code&gt;render --guides&lt;/code&gt;): flat polygons, one per element."><figcaption>The imported layer of <b>Pointe-Saint-Charles</b>, guides only (<code>render --guides</code>): flat polygons, one per element.</figcaption></figure><ul class="small"><li><code>purpose = "guide"</code>: hidden by default, never doubled in renders</li><li>Tags kept in <code>customData</code>: nothing is lost</li></ul></div><div class="col"><div class="code sm"><div class="bar">scenes/psc/osm/t_ep01_nm03.usdc  (as text)</div><pre data-lang="usda">def Xform "t_ep01_nm03" ( kind = "assembly" ) {
+    double3 xformOp:translate = (1000, -3000, 0)
+    def Xform "industrial" ( kind = "group" ) {
+        def Xform "rel_5182708" (
+            customData = { dictionary scad_city = { dictionary tags = {
+                string building = "office"
+                string "building:levels" = "4"
+                string name = "Le Nordelec" } } }
+        ) {
+⟦            custom token  city:asset  = "building_industrial"
+⟦            custom string city:osmId  = "relation/5182708"
+⟦            custom double city:height = 12.8
+⟦            custom int    city:levels = 4
+            custom point3f[] city:outline = [(919.815, 640.707, 0), ...]
+            def Mesh "guide" {
+⟦                uniform token purpose = "guide"
+                point3f[] points = [(919.815, 640.707, 0.16), ...]</pre></div></div></div></section>
+<section class="slide " id="select" data-title="Selection: deactivate"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="on">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>3 &middot; Selection</small>Selection: decisions live in their own layer</h2><div class="cols c12"><div class="col"><figure class=""><img src="img/psc-selection.jpg" alt="The selection layer from above: kept prims in color, the rest faded; the red outline is &lt;code&gt;/World/boundary&lt;/code&gt;."><figcaption>The selection layer from above: kept prims in color, the rest faded; the red outline is <code>/World/boundary</code>.</figcaption></figure><div class="code sm"><div class="bar">shell</div><pre data-lang="sh">uv run scad-city select --area psc \
+  --keep-polygon "45.4826,-73.5668 ..."</pre></div></div><div class="col"><div class="code sm"><div class="bar">scenes/psc/scene.usda  (the selection layer, hand-editable)</div><pre data-lang="usda">#usda 1.0
+( subLayers = [ @./keep-polygon.usdc@,      # generated, weaker
+                @./osm.usda@ ]               # imported, weakest
+  defaultPrim = "World" )</pre></div><div class="code sm"><div class="bar">scenes/psc/keep-polygon.usdc  (as text)</div><pre data-lang="usda">over "World" { over "tiles" {
+    over "t_ep02_nm03" { over "vegetation" {
+        over "node_12034259878" (
+⟦            active = false
+⟦            customData = { string selectedBy = "keep-polygon" }
+        ) {}</pre></div><p class="small" style="margin:0">Whole tiles, then layer scopes, then single prims: <b>the coarsest <code>over</code></b> that holds nothing kept. Hand edits (<code>selectedBy = "manual"</code>) always win.</p></div></div></section>
+<section class="slide " id="overrides" data-title="Selection: overrides and hand-added prims"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="on">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>3 &middot; Selection</small>Same layer: override a parameter, or add a prim</h2><div class="cols c12"><div class="col"><figure class="contain"><img src="img/override-nordelec.jpg" alt="Left: the OSM layer alone (4 levels, 12.8&amp;nbsp;m). Right: two opinions of the selection layer."><figcaption>Left: the OSM layer alone (4 levels, 12.8&nbsp;m). Right: two opinions of the selection layer.</figcaption></figure><p class="small" style="margin:0">The generator reads <code>city:levels</code>: with 8 levels it picks its <b>heritage_brick</b> style.</p></div><div class="col"><div class="code sm"><div class="bar">scenes/psc/scene.usda  -- an override</div><pre data-lang="usda">over "t_ep01_nm03" { over "industrial" {
+    over "rel_5182708" {         # Nordelec: OSM says 4 levels
+⟦        custom double city:height = 33.6
+⟦        custom int    city:levels = 8
+    }
+} }</pre></div><div class="code sm"><div class="bar">scenes/psc/scene.usda  -- a hand-added prim</div><pre data-lang="usda">over "t_ep02_nm02" { over "industrial" {
+⟦    def Xform "allez_up_silo_1" {         # not in OSM
+        custom token  city:asset  = "silo"
+        custom double city:height = 38
+        custom point3f[] city:outline = [(49.112, 28.866, 0), ...]
+        def Mesh "guide" { ... }
+    }
+} }</pre></div><p class="small" style="margin:0">Re-importing OSM never loses these choices: <b>they are opinions on top</b>, not edits of the source.</p></div></div></section>
+<section class="slide " id="plan" data-title="Plan"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="on">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>4 &middot; Plan</small>Plan: decide everything, write a build graph</h2><div class="cols c12"><div class="col"><figure class=""><img src="img/psc-overview.jpg" alt="The result the plan describes: every parameter and variant is drawn before any geometry exists (seeded: stable across runs)."><figcaption>The result the plan describes: every parameter and variant is drawn <b>before</b> any geometry exists (seeded: stable across runs).</figcaption></figure><ul class="small"><li>Reads the composed selection layer: only <b>active</b> prims with a known <code>city:asset</code></li><li><code>Random(f"{seed}:{type}:{osmId}")</code> per feature</li><li>Writes params JSON <b>only if content changed</b></li></ul></div><div class="col"><div class="code sm"><div class="bar">build/psc/params/building_industrial/t_ep01_nm03/rel_5182708.json</div><pre data-lang="json">{"key": "rel_5182708", "kind": "footprint",
+ "origin": [1918.898, -2254.537],
+ "params": {
+   "footprint": [[[0.917, -104.756], [-103.651, 16.18], ...]],
+   "height": 33.6, "levels": 8, "style": "auto", ... } }</pre></div><div class="code xs"><div class="bar">build/psc/scene.ninja  (generated; one edge per asset)</div><pre data-lang="ninja">build build/psc/assets/building_industrial/t_ep01_nm03/rel_5182708.usda
+      build/psc/assets/.../rel_5182708.v0.usdc ... :
+      batch build/psc/params/building_industrial/t_ep01_nm03/rel_5182708.json
+      | src/scad_city/assets/base.py src/scad_city/assets/building.py ...</pre></div><div class="code sm"><div class="bar">shell</div><pre data-lang="sh">uv run scad-city plan scenes/psc/scene.usda \
+    -o build/psc/scene.ninja --depfile build/psc/scene.ninja.d</pre></div></div></div></section>
+<section class="slide " id="terrain" data-title="Plan: terrain"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="on">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>4 &middot; Plan: tiles and terrain</small>Plan puts the city on the real ground</h2><div class="cols c12"><div class="col"><figure class=""><img src="img/royal-mountain.jpg" alt="Mont-Royal from downtown: NRCan MRDEM-30 bare-earth model, 10&amp;nbsp;m, water flattened, buildings on plinths."><figcaption>Mont-Royal from downtown: <b>NRCan MRDEM-30</b> bare-earth model, 10&nbsp;m, water flattened, buildings on plinths.</figcaption></figure><ul class="small"><li>1&nbsp;km <b>tiles</b>: <code>/World/tiles/&lt;tile&gt;/&lt;layer&gt;/&lt;osm id&gt;</code>, tile-local meters</li><li>Props get <code>z = height(x, y)</code>; roads and ground are draped</li></ul></div><div class="col"><div class="code sm"><div class="bar">build/psc/scene/tiles/t_ep01_nm03.usda</div><pre data-lang="usda">def Xform "t_ep01_nm03" ( kind = "assembly" ) {
+    double3 xformOp:translate = (1000, -3000, 0)      # tile corner
+    def Xform "industrial" ( kind = "group" ) {
+        over "rel_5182708" { def Xform "render" ( ... ) {
+⟦            double3 xformOp:translate = (918.898, 745.463, 9.686)   # DEM
+        } }</pre></div><div class="code sm"><div class="bar">build/psc/scene/tiles/t_ep01_nm02.usda</div><pre data-lang="usda">def PointInstancer "tree_instancer" {
+    point3f[] positions = [(802.498, 40.631, 8.096), ...]  # z = terrain</pre></div><div class="code sm"><div class="bar">build/psc/terrain.json  (the DEM window)</div><pre data-lang="json">{"x0": 1000.0, "y0": -3070.0, "step": 10.0,
+ "nx": 193, "ny": 180, "datum": 6.0}</pre></div></div></div></section>
+<section class="slide " id="assets" data-title="Asset generation: interface and payloads"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="on">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag tcode">CODE</span><span class="tag usd">USD</span></span></div><h2><small>5 &middot; Asset generation</small>Assets: a tiny interface layer, geometry in payloads</h2><div class="cols c12"><div class="col"><figure class="contain"><img src="img/variants-church.jpg" alt="One church footprint, eight variants: the same camera, switched live with a variant set."><figcaption>One church footprint, eight variants: the same camera, switched live with a variant set.</figcaption></figure><ul class="small"><li>Python class &rarr; <code>build123d</code> &rarr; tessellated <code>.vN.usdc</code> per variant</li><li>The interface <code>.usda</code> holds <b>no geometry</b>: a variant set whose variants <b>payload</b> the meshes</li></ul></div><div class="col"><div class="code xs"><div class="bar">build/psc/assets/building_industrial/t_ep01_nm03/rel_5182708.usda</div><pre data-lang="usda">def Xform "rel_5182708" (
+    customData = { dictionary scad_city = {
+        string type = "building_industrial"
+        dictionary params = { double height = 33.6  int levels = 8 ... }
+        string command = '["asset", "build/psc/params/...json", ...]' } }
+    kind = "component"
+⟦    variants = { string variant = "brick_mill_heritage" }
+⟦    prepend variantSets = "variant"
+) {
+    variantSet "variant" = {
+        "brick_mill_heritage" {
+            def Xform "geo" (
+                customData = { dictionary scad_city = { int index = 0
+                                  int triangles = 17503 } }
+⟦                prepend payload = @./rel_5182708.v0.usdc@
+            ) {}
+        }
+        "sawtooth_works" { ... payload = @./rel_5182708.v1.usdc@ }
+        "modern_shed_loading_docks" { ... payload = @./rel_5182708.v2.usdc@ }
+        "brick_warehouse_water_tank" { ... payload = @./rel_5182708.v3.usdc@ }</pre></div></div></div></section>
+<section class="slide " id="variants" data-title="Variants"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="on">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>5 &middot; Asset generation: variants</small>Variants: same footprint, a new style, one token</h2><div class="cols c12"><div class="col"><figure class="contain"><img src="img/variants-residential.jpg" alt="A triplex in six variants: brick colors, stair types, siding, porches. The walls never move."><figcaption>A triplex in six variants: brick colors, stair types, siding, porches. The walls never move.</figcaption></figure></div><div class="col"><div class="code sm"><div class="bar">build/psc/scene/tiles/t_ep01_nm03.usda  (a render prim)</div><pre data-lang="usda">over "rel_5182708" {
+    def Xform "render" (
+        add references = @../../assets/building_industrial/
+                          t_ep01_nm03/rel_5182708.usda@
+⟦        variants = { string variant = "modern_shed_loading_docks" }
+    ) { ... }
+}</pre></div><div class="code sm"><div class="bar">shell</div><pre data-lang="sh"># force a variant from the selection layer (becomes city:variant)
+uv run scad-city select --area psc --set node_10 variant=conifer_tall</pre></div><ul class="small"><li>The variant <b>is chosen at plan time</b>, stably, and stored on the render prim</li><li>In <code>usdview</code>, flip the <code>variant</code> variant set: the geometry changes at once</li></ul></div></div></section>
+<section class="slide " id="instancers" data-title="PointInstancers"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="on">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>5 &middot; Asset generation: instancing</small>Props: one PointInstancer per tile and type</h2><div class="cols c12"><div class="col"><figure class=""><img src="img/hero-street.jpg" alt="Trees, lamps, poles, cars, people, cats: none of them is a prim of its own."><figcaption>Trees, lamps, poles, cars, people, cats: none of them is a prim of its own.</figcaption></figure><ul class="small"><li>Shared <b>library</b> asset per type, variants as <b>prototypes</b></li><li><code>instanceable = true</code>: tiles share the composed prototypes</li><li>Deactivate a point: <code>invisibleIds</code> on the instancer</li></ul></div><div class="col"><div class="code xs"><div class="bar">build/psc/scene/tiles/t_ep01_nm02.usda</div><pre data-lang="usda">def PointInstancer "tree_instancer" {          # the 33 trees of a tile
+    custom token city:asset = "tree"
+    custom string[] city:osmIds = ["node/2401023344", ...]
+    int64[] ids = [2401023344, 5760642082, ...]
+    point3f[] positions = [(802.498, 40.631, 8.096), ...]
+    quath[]   orientations = [(0.194824, 0, 0, 0.980957), ...]
+    float3[]  scales = [(0.9, 0.9, 0.9), (1.11, 1.11, 1.11), ...]
+⟦    int[] protoIndices = [1, 1, 2, 0, 2, 6, 3, 4, 7, ...]
+    custom rel prototypes = [
+        &lt;/World/tiles/t_ep01_nm02/vegetation/tree_instancer/prototypes/round&gt;,
+        &lt;/World/tiles/t_ep01_nm02/vegetation/tree_instancer/prototypes/round_large&gt;,
+        ... ]
+    def Scope "prototypes" {
+        def Xform "round" (
+⟦            instanceable = true
+⟦            add references = @../../assets/tree/tree.usda@
+⟦            variants = { string variant = "round" } ) {}</pre></div></div></div></section>
+<section class="slide " id="code-1" data-title="Geometry is code"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="on">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag tcode">CODE</span></span></div><h2>Theme: the geometry is generated from Python code</h2><div class="cols c21"><div class="col"><div class="code sm"><div class="bar">src/scad_city/assets/furniture.py</div><pre data-lang="py">class PostBox(_Furniture):
+    variant_names = ["red_arched", "red_cabinet", "community_grey"]
+    params = _Furniture._placement_params(
+        [Param("height", float, 1.25, "Box height (m)", range=(1.15, 1.35))])
+    def build(self, params, variant, rng):
+        h = params["height"]
+        m = Model()
+        red, dark, white = _c("#d3202e"), _c("#2c2c34"), _c("#f4f1e6")
+        ...
+        elif variant == 1:  # boxy cabinet, sloped lid
+            w, d = 0.6, 0.55
+            m.box(dark, -w / 2, w / 2, -d / 2, d / 2, 0, 0.12)
+            m.box(red, -w / 2, w / 2, -d / 2, d / 2, 0.12, h - 0.15)
+            m.prism(_c("#a8101f"), [(-w / 2 - 0.03, h - 0.15), ...], ...)
+            m.box(dark, -0.22, 0.22, d / 2, d / 2 + 0.02, h - 0.5, h - 0.44)
+        ...
+        return m.parts()</pre></div><div class="code xs"><div class="bar">src/scad_city/mesh.py  --  build123d under the hood</div><pre data-lang="py">def box(sx, sy, sz, center=(0, 0, 0), z_base=True):
+    from build123d import Box, Pos
+    cx, cy, cz = center
+    return Pos(cx, cy, cz + (sz / 2 if z_base else 0)) * Box(sx, sy, sz)</pre></div></div><div class="col"><figure class=""><img src="img/sheet-post-boxes.jpg" alt="Its contact sheet (&lt;code&gt;scad-city sheet post_box&lt;/code&gt;): random draws side by side, three named variants."><figcaption>Its <b>contact sheet</b> (<code>scad-city sheet post_box</code>): random draws side by side, three named variants.</figcaption></figure><p class="small" style="margin:0"><span class="tag tcode">CODE</span> A class, a few params, <code>build()</code>: the rest of the pipeline comes for free.</p></div></div></section>
+<section class="slide " id="code-2" data-title="shapely and numpy"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="on">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag tcode">CODE</span></span></div><h2><small>Theme: geometry is code</small>shapely, numpy and build123d do the rest</h2><div class="cols c21"><div class="col"><div class="code sm"><div class="bar">src/scad_city/assets/tree.py</div><pre data-lang="py"># tree.py: shapely scatters trees in parks, off roads and woods
+lines.append(LineString(r.rings[0]).buffer(
+    float(r.params.get("width", 4)) / 2 + 1.5))
+...
+roads = unary_union(lines) if lines else None
+for g in shapes_by_asset.get("ground", []):
+    poly = rings_to_polygon(g.rings).buffer(-2.5)
+    poly = poly.difference(roads)
+    rng = make_rng(seed, "tree-scatter", g.id)
+    ...
+            if poly.contains(p) and all(... &gt;= MIN_DIST ** 2 ...):
+                out.append(Shape("point", [[(p.x, p.y)]], {}, ...))</pre></div><div class="code sm"><div class="bar">src/scad_city/mesh.py</div><pre data-lang="py"># mesh.py: numpy, area-weighted vertex normals of a tessellated part
+a, b, c = (points[triangles[:, i]] for i in range(3))
+fn = np.cross(b - a, c - a)
+normals = np.zeros_like(points)
+for i in range(3):
+    np.add.at(normals, triangles[:, i], fn)
+ln = np.linalg.norm(normals, axis=1, keepdims=True)
+normals = np.where(ln &gt; 1e-12, normals / np.maximum(ln, 1e-12), [0, 0, 1])</pre></div></div><div class="col"><figure class="contain"><img src="img/sheet-trees.jpg" alt="&lt;code&gt;tree&lt;/code&gt;: ten named variants (round, birch, conifer, autumn maple...) from one class."><figcaption><code>tree</code>: ten named variants (round, birch, conifer, autumn maple...) from one class.</figcaption></figure><ul class="small"><li><b>build123d</b>: solids, booleans, tessellation</li><li><b>shapely</b>: footprints, buffers, clipping to tile edges</li><li><b>numpy</b>: meshes, normals, terrain draping</li><li>Seeded: <code>make_rng(seed, ...)</code>, so runs are stable</li></ul></div></div></section>
+<section class="slide " id="tiles" data-title="Tile layers"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="on">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>6 &middot; Tile layers &amp; proxies</small>Tile layers: only overs and new prims, one per tile</h2><div class="cols c12"><div class="col"><figure class=""><img src="img/psc-full-top.jpg" alt="The whole neighbourhood from above: 4.5 million triangles, built tile by tile."><figcaption>The whole neighbourhood from above: 4.5 million triangles, built tile by tile.</figcaption></figure><ul class="small"><li><code>scad-city tile</code> writes <b>one layer per tile</b>; one ninja target per tile</li><li>Mute a layer: that kilometer is gone</li><li>Rebuild one: <code>ninja -f build/psc/scene.ninja tile_t_ep02_nm03</code></li></ul></div><div class="col"><div class="code sm"><div class="bar">build/psc/scene/tiles/t_ep01_nm03.usda</div><pre data-lang="usda">over "rel_5182708" {                       # the OSM prim stays as is
+    def Xform "render" (                   # the layer ADDS a render child
+        customData = { dictionary scad_city = {
+            string id = "relation/5182708"
+            dictionary osm_params = { double height = 33.6  int levels = 8 }
+            int variant_index = 2 } }
+⟦        add references = @../../assets/.../rel_5182708.usda@
+⟦        variants = { string variant = "modern_shed_loading_docks" }
+    ) {
+        double3 xformOp:translate = (918.898, 745.463, 9.686)
+    }
+}</pre></div><div class="code sm"><div class="bar">shell</div><pre data-lang="sh">uvx ninja -f build/psc/scene.ninja tile_t_ep02_nm03</pre></div></div></div></section>
+<section class="slide " id="purposes" data-title="Purposes and proxies"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="on">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>6 &middot; Tile layers &amp; proxies</small>Purposes: guide, proxy, render</h2><div class="cols c12"><div class="col"><figure class=""><img src="img/psc-proxy.jpg" alt="The same block as tile proxies: 2,600 triangles of colored boxes, water, green and a ground quad."><figcaption>The same block as <b>tile proxies</b>: 2,600 triangles of colored boxes, water, green and a ground quad.</figcaption></figure><ul class="small"><li><span class="pill">guide</span> flat OSM polygons (import)</li><li><span class="pill">proxy</span> crude tile, outside every payload: shows while the tile is not loaded</li><li><span class="pill">render</span> the real geometry</li></ul></div><div class="col"><div class="code sm"><div class="bar">build/psc/scene/tiles/t_ep01_nm03.usda</div><pre data-lang="usda">def Xform "industrial" ( kind = "group" ) {
+⟦    uniform token purpose = "render"      # inherited by `render` children
+⟦    custom rel proxyPrim = &lt;/World/tiles/t_ep01_nm03/proxy&gt;
+    over "rel_5182708" { def Xform "render" ( ... ) { ... } }
+}
+def Xform "proxy" {
+⟦    uniform token purpose = "proxy"
+    def Mesh "ground" { ... }   def Mesh "water" { ... }
+    def Mesh "buildings" {
+        color3f[] primvars:displayColor = [...] ( interpolation = "uniform" )
+    }
+}</pre></div><p class="small" style="margin:0"><code>Usd.Stage.Open(f, Usd.Stage.LoadNone)</code> gives hierarchy, guides and proxies; <code>stage.Load(tile)</code> brings the payloads in. A pruned render prim can find its proxy with <code>ComputeProxyPrim()</code>.</p></div></div></section>
+<section class="slide " id="scene-root" data-title="Scene root"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="on">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>6 &middot; Tile layers &amp; proxies</small>The scene root is a stack of sublayers</h2><div class="cols c11"><div class="col"><div class="stack tall">
+<div class="layer s1"><span class="f">scenes/placements.usda</span><span>manual landmarks</span></div>
+<div class="layer s2"><span class="f">scene/tiles/t_ep01_nm03.usda</span><span>generated, one per tile</span></div>
+<div class="layer s3"><span class="f">scenes/psc/scene.usda</span><span>selection: your decisions</span></div>
+<div class="layer s4"><span class="f">scenes/psc/keep-polygon.usdc</span><span>generated deactivations</span></div>
+<div class="layer s5"><span class="f">scenes/psc/osm.usda</span><span>imported OSM, untouched</span></div></div>
+<p class="small">Strongest on top. A deactivated building loses its geometry <b>even before re-planning</b>.</p></div><div class="col"><div class="code sm"><div class="bar">build/psc/scene/scene.usda  (the root)</div><pre data-lang="usda">#usda 1.0
+(   defaultPrim = "World"
+    subLayers = [
+⟦        @../../../scenes/placements.usda@,
+⟦        @./tiles/t_ep01_nm03.usda@,
+        @./tiles/t_ep02_nm03.usda@,
+        @./tiles/t_ep01_nm02.usda@,
+        @./tiles/t_ep02_nm02.usda@,
+⟦        @../../../scenes/psc/scene.usda@
+    ]
+    upAxis = "Z" )
+def Xform "World" {
+    def Scope "cameras" { def Camera "block" { ... } ... }
+    def "lights" { ... }
+    def Xform "backdrop" { ... }
+}</pre></div></div></div></section>
+<section class="slide " id="placements" data-title="Manual placements"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="on">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>7 &middot; Placements</small>Manual placements: the strongest layer</h2><div class="cols c12"><div class="col"><figure class=""><img src="img/landmark-cross.jpg" alt="The 31&amp;nbsp;m Mont-Royal cross at its OSM position, on the terrain: variant &lt;code&gt;lit_white&lt;/code&gt;."><figcaption>The 31&nbsp;m Mont-Royal cross at its OSM position, on the terrain: variant <code>lit_white</code>.</figcaption></figure><ul class="small"><li>Hand-modelled <b>asset types</b>, placed in a text layer; areas without the tile ignore it</li><li>An <code>over</code> can also swap the asset of an OSM prim: the Peck building</li></ul></div><div class="col"><div class="code sm"><div class="bar">scenes/placements.usda</div><pre data-lang="usda">def Xform "t_em01_np00" ( kind = "assembly" ) {      # the Mont-Royal tile
+    double3 xformOp:translate = (-1000, 0, 0)
+    def Xform "landmarks" ( kind = "group" ) {
+        def Xform "mont_royal_cross" ( kind = "component" ) {
+⟦            custom token  city:asset   = "landmark_cross"
+⟦            custom string city:variant = "lit_white"
+            custom double city:scale   = 1.2
+            double3 xformOp:translate = (960.91, 449.084, 0)
+            def Sphere "guide" { uniform token purpose = "guide" ... }
+        }
+    }
+}
+over "t_em01_np02" { over "commercial" { over "way_233740289" {
+⟦    custom token city:asset = "landmark_peck"    # the OSM building
+} } }</pre></div><div class="code xs"><div class="bar">shell (or edit the file by hand)</div><pre data-lang="sh">uv run scad-city place add landmark_cross --name mont_royal_cross \
+    --lat 45.5088387 --lon -73.5879016 --variant lit_white
+uv run scad-city place over way_233740289 --area mileend --asset landmark_peck</pre></div></div></div></section>
+<section class="slide " id="gnome" data-title="Third-party OBJ"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="on">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>7 &middot; Placements</small>A third-party OBJ, composed without conversion</h2><div class="cols c12"><div class="col"><figure class=""><img src="img/landmark-gnome.jpg" alt="The giant garden gnome on Mont-Royal: CC0 model by Bhargav Kubal (Poly Haven), 18&amp;nbsp;m tall."><figcaption>The giant garden gnome on Mont-Royal: CC0 model by Bhargav Kubal (Poly Haven), 18&nbsp;m tall.</figcaption></figure><p class="small" style="margin:0">USD reads the <code>.obj</code> through its <code>usdObj</code> file-format plugin. The layer only adds colors and a rotation.</p></div><div class="col"><div class="code xs"><div class="bar">build/royal/assets/garden_gnome/garden_gnome.v0.usdc  (as text)</div><pre data-lang="usda">over "geo" (
+⟦    add references = @../../../../third-party/garden_gnome_4k.obj@
+                     &lt;/default_mesh_0&gt;
+)
+{
+    color3f[] primvars:displayColor = [...] ( interpolation = "vertex" )
+    uniform token subdivisionScheme = "none"
+    double xformOp:rotateZ = -90
+}</pre></div><div class="code xs"><div class="bar">scenes/placements.usda</div><pre data-lang="usda">def Xform "giant_gnome" ( kind = "component" ) {
+    custom token  city:asset = "garden_gnome"
+    custom double city:angle = 120
+    custom double city:scale = 0.6
+    double3 xformOp:translate = (914.276, 11.12, 0)
+}</pre></div><div class="code xs"><div class="bar">build/royal/assets/garden_gnome/garden_gnome.usda  -- same interface as any asset</div><pre data-lang="usda">def Xform "garden_gnome" ( kind = "component" ) {
+    variantSet "variant" = { "classic" {
+        over "geo" ( prepend payload = @./garden_gnome.v0.usdc@ ) {} } }</pre></div></div></div></section>
+<section class="slide " id="one-model" data-title="One data model"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2>Theme: one data model, worked incrementally</h2><div class="cols c11"><div class="col"><div class="arrowv"><div class="ax">STRONGER</div><div class="stack tall" style="flex:1">
+<div class="layer s1"><span class="f">placements.usda</span><span>landmarks, overs: the final word</span></div>
+<div class="layer s2"><span class="f">tiles/&lt;tile&gt;.usda</span><span>generated render prims + proxies</span></div>
+<div class="layer s3"><span class="f">scene.usda</span><span>selection: active, overrides, new prims</span></div>
+<div class="layer s4"><span class="f">keep-polygon.usdc</span><span>polygon deactivations</span></div>
+<div class="layer s5"><span class="f">osm.usda + osm/*.usdc</span><span>the map: never edited</span></div></div></div></div><div class="col"><div class="card"><h3>One composed stage, many composition arcs</h3>
+<ul class="small" style="padding-left:30px"><li><b>sublayers</b>: stack and opinion strength</li><li><b>references</b> + <b>variantSets</b>: asset interfaces</li><li><b>payloads</b>: load only what you look at</li><li><b>purposes</b>: guide / proxy / render</li><li><b>PointInstancers</b> and <code>instanceable</code></li><li><b>kind</b>: assembly, group, component</li></ul></div>
+<p class="small" style="margin:0"><span class="tag usd">USD</span> The strongest opinion wins: edit a weak layer by overriding it from a stronger one. <b>Nothing is converted; nothing is destroyed.</b></p></div></div><div class="chips"><div class="chip"><b>Re-import OSM</b><br>only the bottom layers are rewritten; your selection stays</div><div class="chip"><b>Re-plan</b><br>only the generated tile layers are rewritten</div><div class="chip"><b>Hand-edit a landmark</b><br>the strongest layer: nothing overwrites it</div></div></section>
+<section class="slide " id="render" data-title="Render"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="on">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>8 &middot; Render</small>Render: usdrecord on the composed stage</h2><div class="cols c12"><div class="col"><figure class=""><img src="img/scene-block.jpg" alt="&lt;code&gt;scene_block&lt;/code&gt;: the densest block from above. Cameras are computed from the scene data at plan time."><figcaption><code>scene_block</code>: the densest block from above. Cameras are computed from the scene data at plan time.</figcaption></figure><figure class="contain auto"><img src="img/psc-sun-strip.jpg" alt="Eight frames from 05:05 to 20:46 on the summer solstice: time samples on the lights."><figcaption>Eight frames from 05:05 to 20:46 on the summer solstice: time samples on the lights.</figcaption></figure></div><div class="col"><div class="code sm"><div class="bar">shell</div><pre data-lang="sh">uv run scad-city render build/psc/scene/scene.usda \
+    -o scene_block.png --camera /World/cameras/block -w 1280
+# = usdrecord --purposes render  (--guides adds the flat OSM guides)</pre></div><div class="code sm"><div class="bar">build/psc/scene/sun.usda  (a layer on top: scene.usda is untouched)</div><pre data-lang="usda">over "World" { over "lights" {
+    over "sun" {
+        float3 xformOp:rotateXYZ.timeSamples = {
+            0:   (89.6, 0, 125.60445),     # sunrise, low in the north-east
+            900: (22.047373, 0, -0.15706615),
+            1799: (89.6, 0, -125.60185), }
+    }
+    ...
+} }</pre></div><div class="code xs"><div class="bar">build/psc/scene/sun.usda  (windows light when the sun is below 6 degrees)</div><pre data-lang="usda">over "lit_windows" { token visibility.timeSamples = {
+    0: "inherited", 88: "invisible", 1712: "inherited" } }</pre></div></div></div></section>
+<section class="slide " id="regen-meta" data-title="Regeneration: metadata"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="on">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>9 &middot; Regeneration</small>Regeneration: every file knows how it was made</h2><div class="cols c21"><div class="col"><div class="code sm"><div class="bar">assets/.../rel_5182708.usda  -- layer metadata</div><pre data-lang="usda">( customLayerData = { dictionary scad_city = {
+    string command = '["asset", "build/psc/params/building_industrial/
+                       t_ep01_nm03/rel_5182708.json", "--outdir", ...]'
+    string type = "building_industrial"
+    dictionary params = { double height = 33.6  int levels = 8
+                          string style = "auto" ... }
+    int seed = 0 } } )</pre></div><div class="code sm"><div class="bar">scene/tiles/t_ep01_nm03.usda  -- on the prim</div><pre data-lang="usda">over "rel_5182708" {
+    def Xform "render" (
+        customData = { dictionary scad_city = {
+            string id = "relation/5182708"
+            dictionary osm_params = { double height = 33.6  int levels = 8 }
+            int variant_index = 2 } }</pre></div><div class="code sm"><div class="bar">scene.usda / osm layer  -- on the OSM prim</div><pre data-lang="usda">custom token  city:asset  = "building_industrial"
+custom string city:osmId  = "relation/5182708"
+custom int    city:levels = 8</pre></div></div><div class="col"><ul><li><b>Layer</b>: <code>customLayerData</code> = argv, params, seed</li>
+<li><b>Prim</b>: <code>customData["scad_city"]</code> = type, key, params, variant</li>
+<li><b>OSM prim</b>: <code>city:*</code> attributes</li></ul>
+<p class="small"><code>uv run scad-city regen FILE</code> replays the stored command: <b>no ninja graph needed</b>. <code>sheet --update</code> does the same for a contact sheet.</p>
+<p class="small">No generated geometry is committed: <b>delete <code>build/</code> and everything can be rebuilt</b> from the selection layer, the placements and the code.</p></div></div></section>
+<section class="slide " id="regen" data-title="Regeneration in action"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="on">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>9 &middot; Regeneration</small>Edit one opinion: only what depends on it is rebuilt</h2><div class="cols c12"><div class="col"><figure class="contain auto"><img src="img/override-nordelec.jpg" alt="Two lines of USD in the selection layer (&lt;code&gt;levels = 8&lt;/code&gt;, &lt;code&gt;height = 33.6&lt;/code&gt;) changed this one building."><figcaption>Two lines of USD in the selection layer (<code>levels = 8</code>, <code>height = 33.6</code>) changed this one building.</figcaption></figure><div class="card small"><b>What was rebuilt?</b> One params file, one asset (its four variants), one tile layer. Every other asset, tile and render is left alone.</div></div><div class="col"><div class="card small"><ol style="margin:0;padding-left:34px;font-size:28px;line-height:1.3">
+<li>Edit <code>scene.usda</code> (one prim)</li>
+<li><code>plan</code> re-draws parameters; rewrites <b>only the JSON files whose content changed</b> (ninja <code>restat</code>)</li>
+<li>ninja re-runs <b>that asset edge</b>, then its tile layer, then the scene root</li>
+</ol></div><div class="code xs"><div class="bar">build/psc/scene.ninja</div><pre data-lang="ninja">build .../rel_5182708.usda .../rel_5182708.v0.usdc ...: batch
+      build/psc/params/building_industrial/t_ep01_nm03/rel_5182708.json
+      | src/scad_city/assets/building.py src/scad_city/mesh.py ...
+build .../tiles/t_ep01_nm03.usda: tile .../params/tiles/...
+      | ... || .../assets/.../rel_5182708.usda ...</pre></div><div class="code sm"><div class="bar">shell</div><pre data-lang="sh">uvx ninja                 # only the changed edges run
+uv run scad-city regen build/psc/assets/building_industrial/\
+    t_ep01_nm03/rel_5182708.usda</pre></div></div></div></section>
+<section class="slide " id="island" data-title="The island"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2>The same pipeline builds the whole island of Montreal</h2><div class="cols c11"><div class="col"><figure class=""><img src="img/island-proxy.jpg" alt="The island from the tile proxies: 603 land tiles, 10.2&amp;nbsp;M triangles, 12&amp;nbsp;s to render. Relief exaggerated 6&amp;times;."><figcaption>The island from the <b>tile proxies</b>: 603 land tiles, 10.2&nbsp;M triangles, 12&nbsp;s to render. Relief exaggerated 6&times;.</figcaption></figure></div><div class="col"><div class="stats"><div class="stat"><div class="big-num">523</div><div>km&sup2; with the river</div></div>
+<div class="stat"><div class="big-num">603</div><div>land tiles of 1&nbsp;km</div></div>
+<div class="stat"><div class="big-num">80k</div><div>prims to open the scene (6&ndash;9&nbsp;s)</div></div>
+<div class="stat"><div class="big-num">96M</div><div>triangles in the 28 showcase tiles</div></div></div>
+<p class="small" style="margin:0">Laval and the South Shore are cut away by the OSM outline of the island: a <code>--keep-polygon</code>.</p><div class="code xs"><div class="bar">shell</div><pre data-lang="sh">uv run scad-city import --area montreal
+uv run scad-city select --area montreal --keep-polygon "&lt;outline&gt;"
+uvx ninja -f montreal.ninja     # proxies, overview, showcase</pre></div></div></div></section>
+<section class="slide " id="tiers" data-title="Two tiers"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"><span class="tag usd">USD</span></span></div><h2><small>Island scale</small>Two tiers: full detail for a few tiles, proxies for the rest</h2><div class="cols c12"><div class="col"><figure class=""><img src="img/island-proxy-top.jpg" alt="From above: downtown towers, Mont-Royal, the river, Ile des Soeurs, the Lachine canal."><figcaption>From above: downtown towers, Mont-Royal, the river, Ile des Soeurs, the Lachine canal.</figcaption></figure></div><div class="col"><div class="code xs"><div class="bar">build/montreal/scene/tiles/t_ep04_nm06.usda  (9 triangles)</div><pre data-lang="usda">def Xform "t_ep04_nm06" ( kind = "assembly" ) {   # outside the showcase
+    double3 xformOp:translate = (4000, -6000, 0)
+    def Xform "proxy" {                            # ... is only its proxy
+        uniform token purpose = "proxy"
+        def Mesh "ground" { ... }
+    }
+}</pre></div><div class="code xs"><div class="bar">scenes/montreal/showcase.txt</div><pre data-lang="sh"># scenes/montreal/showcase.txt: the 28 tiles planned in full
+t_em01_nm01
+t_em01_np00
+...</pre></div><div class="code xs"><div class="bar">shell: build one tile</div><pre data-lang="sh">uvx ninja -f build/montreal/scene.ninja tile_t_ep00_np00</pre></div><ul class="small"><li>The island scene does not sublayer the 1,400 OSM layers: <b>plan reads tile by tile</b></li><li>Add a tile to <code>showcase.txt</code>, plan again, build one ninja target</li></ul></div></div></section>
+<section class="slide " id="timings" data-title="What it costs"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"></span></div><h2><small>Measured on a shared 12-core machine</small>What the island costs</h2><table class="t" style="margin-top:10px"><tr><th>step</th><th style="text-align:right">time</th><th style="text-align:right">memory</th></tr>
+<tr><td><code>import</code> the 1,435 OSM tiles (per-tile parallel)</td><td class="r">130 min</td><td class="r">3.8 GB of layers</td></tr>
+<tr><td><code>select --keep-polygon</code> the island outline</td><td class="r">5 min</td><td class="r">2.7 GB</td></tr>
+<tr><td><code>plan</code> (28 tiles in full, 44 as context, 531 as proxy)</td><td class="r">22 min</td><td class="r">7.3 GB</td></tr>
+<tr><td>open the scene (<code>Usd.Stage.LoadNone</code>): 80 k prims</td><td class="r">6&ndash;9 s</td><td class="r">1.0&ndash;1.3 GB</td></tr>
+<tr><td>load one showcase tile</td><td class="r">0.1&ndash;0.2 s</td><td class="r">+0.1 GB</td></tr>
+<tr><td>hierarchy + proxies (603 tile layers)</td><td class="r">2 min</td><td class="r"></td></tr>
+<tr><td>build the 28 showcase tiles (3,217 ninja edges, <code>-j 12</code>)</td><td class="r">57 min</td><td class="r"></td></tr>
+<tr><td>a diorama (one block, 2000 px)</td><td class="r">30 s</td><td class="r"></td></tr></table></section>
+<section class="slide " id="dioramas" data-title="Dioramas"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"></span></div><h2><small>Island scale</small>Dioramas: a block cut out of the island and rendered</h2><div class="grid3"><figure class=""><img src="img/diorama-oldmtl.jpg" alt="Old Montreal and the Old Port"><figcaption><b>Old Montreal</b> and the Old Port</figcaption></figure><figure class=""><img src="img/diorama-downtown.jpg" alt="Downtown and Mont-Royal"><figcaption><b>Downtown</b> and Mont-Royal</figcaption></figure><figure class=""><img src="img/diorama-plateau.jpg" alt="Plateau and Mile End"><figcaption><b>Plateau</b> and Mile End</figcaption></figure><figure class=""><img src="img/diorama-village.jpg" alt="The Village, Jacques-Cartier bridge"><figcaption><b>The Village</b>, Jacques-Cartier bridge</figcaption></figure><figure class=""><img src="img/diorama-psc.jpg" alt="East Pointe-Saint-Charles"><figcaption><b>East Pointe-Saint-Charles</b></figcaption></figure><figure class=""><img src="img/diorama-olympic.jpg" alt="Olympic Park"><figcaption><b>Olympic Park</b></figcaption></figure></div></section>
+<section class="slide " id="landmarks-1" data-title="Landmarks"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"></span></div><h2><small>Montreal character</small>Landmarks: hand-made, placed by hand</h2><div class="grid2"><figure class=""><img src="img/landmark-five-roses.jpg" alt="Farine Five Roses: neon letters on the Ogilvie elevator"><figcaption><b>Farine Five Roses</b>: neon letters on the Ogilvie elevator</figcaption></figure><figure class=""><img src="img/landmark-cross.jpg" alt="Mont-Royal cross: 31.4&amp;nbsp;m lattice, on the terrain"><figcaption><b>Mont-Royal cross</b>: 31.4&nbsp;m lattice, on the terrain</figcaption></figure><figure class=""><img src="img/landmark-cartier.jpg" alt="Cartier monument, Parc Jeanne-Mance"><figcaption><b>Cartier monument</b>, Parc Jeanne-Mance</figcaption></figure><figure class=""><img src="img/landmark-archambault.jpg" alt="Archambault Musique: the 1930 blade sign"><figcaption><b>Archambault Musique</b>: the 1930 blade sign</figcaption></figure></div></section>
+<section class="slide " id="landmarks-2" data-title="Landmarks, continued"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"></span></div><h2><small>Montreal character</small>More landmarks, and the same sign at dusk</h2><div class="grid2"><figure class=""><img src="img/landmark-rainbow-balls.jpg" alt="&amp;laquo;18 nuances de gai&amp;raquo;: 30 spans placed along the real street"><figcaption><b>&laquo;18 nuances de gai&raquo;</b>: 30 spans placed along the real street</figcaption></figure><figure class=""><img src="img/landmark-peck.jpg" alt="Peck building / Ubisoft: an &lt;code&gt;over&lt;/code&gt; on the OSM footprint"><figcaption><b>Peck building / Ubisoft</b>: an <code>over</code> on the OSM footprint</figcaption></figure><figure class=""><img src="img/landmark-gnome.jpg" alt="Giant gnome: a CC0 OBJ referenced directly"><figcaption><b>Giant gnome</b>: a CC0 OBJ referenced directly</figcaption></figure><figure class=""><img src="img/landmark-five-roses-night.jpg" alt="Five Roses at dusk: the sun layer lights the &lt;code&gt;lit_windows&lt;/code&gt;"><figcaption><b>Five Roses at dusk</b>: the sun layer lights the <code>lit_windows</code></figcaption></figure></div></section>
+<section class="slide " id="end" data-title="Thank you"><div class="strip"><span class="">1 Extract</span><span class="">2 Import</span><span class="">3 Select</span><span class="">4 Plan</span><span class="">5 Assets</span><span class="">6 Tiles</span><span class="">7 Place</span><span class="">8 Render</span><span class="">9 Regen</span><span class="theme"></span></div><h2>OpenStreetMap in, OpenUSD out</h2><div class="cols c11"><div class="col"><ul><li><b>Python code</b> makes the geometry: build123d, shapely, numpy</li><li><b>One USD data model</b>, layered and non-destructive, from the map to the render</li><li><b>Metadata on the prims</b>: ninja rebuilds only what changed</li></ul>
+<p class="note" style="margin-top:30px">github.com/charlesfleche/scad-city<br>docs/DESIGN.md &middot; docs/REFERENCE.md<br>Map data &copy; OpenStreetMap contributors (ODbL). Terrain: NRCan MRDEM-30. Gnome: Bhargav Kubal, Poly Haven, CC0.</p></div><div class="col"><figure class=""><img src="img/dusk-lit-windows.jpg" alt="A street at dusk: lit windows from the sun animation."><figcaption>A street at dusk: lit windows from the sun animation.</figcaption></figure></div></div></section>
+<div id="hint">&larr; &rarr; keys, click or swipe</div>
+<div id="counter">1 / 30</div>
+<div id="progress"></div>
+</div></div>
+<script src="js/deck.js"></script>
+</body>
+</html>
