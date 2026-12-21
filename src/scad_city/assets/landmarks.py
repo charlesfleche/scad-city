@@ -11,6 +11,8 @@ Parts of a model that glow at night go in `m.lit` (any color: the lit mesh is em
   landmark_archambault    The vertical Archambault Musique blade sign (lyre on top), mounted high on a facade
   landmark_rainbow_balls  One 20 m span of the suspended balls of the Village (variants: one per color band)
   landmark_rainbow_masts  The six rainbow pillars of the Beaudry metro entrance
+  landmark_beaver_lake    Pavillon du Lac-aux-Castors (Mont-Royal): white concrete and glass under a folded, multi-gabled roof,
+                          replaces the OSM footprint (way 4320371) through an over
   landmark_peck           The Peck building (Ubisoft Montreal, 5505 boulevard Saint-Laurent): a footprint building
                           that *replaces* the OSM one through an over in the placement layer
   garden_gnome            The giant garden gnome: a CC0 .obj referenced directly from USD (third-party/)
@@ -24,7 +26,9 @@ from pathlib import Path
 from ..mesh import LIT_COLOR, Model
 from ..palette import hex_color, shade
 from .base import AssetType, Param, Part
-from .building import BuildingBase, Style, bay_centers, edge_point, window
+from ..mesh import extrude_geom
+from ..trim import extrude_geom_nb
+from .building import BuildingBase, Style, bay_centers, edge_point, mrr_info, window
 
 PLACEMENT = [
     Param("angle", float, 0.0, "Heading around Z (deg): the front looks to +Y", from_osm=True, placement=True, range=(0, 0)),
@@ -508,6 +512,73 @@ class PeckBuilding(BuildingBase):
             text(m, (1, 1, 1), "UBISOFT", base, t3, (0, 0, 1), n3, Hl, 0.35, lit_color=(0.85, 0.93, 1.0), lit_grow=0.05)
         for r in m.parts():
             parts.append(r)
+
+
+class BeaverLakePavilion(BuildingBase):
+    """Pavillon du Lac-aux-Castors (Hazen Sise and Guy Desbarats, 1958; restored 2004-06): a "lantern" of white concrete and
+    glass, glazed on three sides, under a folded roof of side-by-side gables with thin copper-edged eaves that overhang
+    the glass wall. It takes the OSM footprint (way 4320371): `scenes/placements.usda` swaps `city:asset` of that prim."""
+
+    view_az = 20.0  # from the lake, north-east of the pavilion
+    view = (95, 18, 4, 35)
+    name = "landmark_beaver_lake"
+    layer = "commercial"
+    height_range = (4.2, 4.2)
+    palette = ["#f2f1ec"]
+    guide_color = "#ff3b8d"
+    variant_count = 1
+    variant_names = ["white_folded_roof"]
+    sample_scale = 1.6
+    flat_roofed = True
+
+    def match(self, tags):
+        return False
+
+    def style(self, poly, variant, rng):
+        return Style(wall=c("#f2f1ec"), trim=c("#f7f6f2"), cornice=c("#f2f1ec"), frame=c("#e9e8e3"), parapet=c("#f2f1ec"),
+                     plinth=c("#d9d8d2"), roof=c("#f4f3ee"), glass=c("#4f6f7e"), glass_alt=c("#a9c3cf"), door=c("#3c4a52"))
+
+    def body(self, ctx, parts, b):
+        st, poly, h = ctx.st, ctx.poly, ctx.h
+        for sh in extrude_geom(poly.buffer(1.4, join_style=2), 0, 0.5):  # the wide white terrace slab
+            parts.append(Part(sh, st.plinth))
+        for sh in extrude_geom_nb(poly.buffer(-0.12, join_style=2), 0.5, h):  # the glazed lantern
+            parts.append(Part(sh, st.glass))
+        # slender white piers along every facade, between the glass panes
+        for e in ctx.edges:
+            if e.L < 2:
+                continue
+            o = edge_point(e, 0)
+            for sx in bay_centers(e.L, 3.2, 0.3, margin=0.2, max_n=24):
+                b.box(o, e.t, e.n, sx - 0.17, sx + 0.17, -0.12, 0.2, 0.5, h, st.wall)
+            b.box(o, e.t, e.n, 0, e.L, -0.12, 0.2, 0.5, 0.75, st.wall)  # sill band
+
+    def roof(self, ctx, parts, b):
+        st, h = ctx.st, ctx.h
+        info = mrr_info(ctx.poly)
+        if info is None:
+            return self.flat_roof(ctx, parts)
+        (cx, cy), ul, us, L, S, _ = info
+        ov = 1.3  # eaves overhang the glass
+        n = max(2, round(L / 5.5))  # gables side by side along the long facade, ridges across the pavilion
+        w = (L + 2 * ov) / n
+        H, t = 2.6, 0.28  # rise of a gable and thickness of the folded plate
+        o = (cx, cy)
+        W0, W1 = -S / 2 - ov, S / 2 + ov
+        for i in range(n):
+            a0 = -L / 2 - ov + i * w
+            a1, am = a0 + w, a0 + w / 2
+            for lo, hi, up in ((a0, am, True), (am, a1, False)):
+                z_lo, z_hi = (h, h + H) if up else (h + H, h)
+                b.prism(o, ul, us, [(lo, z_lo), (hi, z_hi), (hi, z_hi + t), (lo, z_lo + t)], W0, W1, st.roof)
+            # glazed triangular gable fronts under the folds, on both long sides
+            for w0, w1 in ((W1 - 0.06, W1 - 0.02), (W0 + 0.02, W0 + 0.06)):
+                b.prism(o, ul, us, [(a0 + 0.12, h + t), (a1 - 0.12, h + t), (am, h + H - 0.05)], w0, w1, st.glass_alt)
+            b.prism(o, ul, us, [(a0, h - 0.05), (a1, h - 0.05), (a1, h + t - 0.02), (a0, h + t - 0.02)], W0, W1, shade(st.roof, 0.96))
+        # thin copper-colored eave band along the two long sides
+        for sgn in (-1, 1):
+            a = sgn * (S / 2 + ov)
+            b.box((cx + us[0] * a, cy + us[1] * a), ul, us, -L / 2 - ov, L / 2 + ov, -0.06, 0.06, h - 0.05, h + 0.05, c("#b0795a"))
 
 
 # ---- 7. The giant garden gnome ---------------------------------------------------------------

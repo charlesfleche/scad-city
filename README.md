@@ -157,6 +157,10 @@ Every landmark has a close-up camera, `/World/cameras/lm_<name>`; the pictures a
 
 | ![The Five Roses sign lit at dusk](docs/images/landmark-five-roses-night.png) | ![The lit Mont-Royal cross at dusk](docs/images/landmark-cross-night.png) |
 |---|---|
+| ![The Pavillon du Lac-aux-Castors: white concrete and glass under a folded, multi-gabled roof](docs/images/landmark-beaver-lake.png) | |
+|---|---|
+| **Pavillon du Lac-aux-Castors** (`landmark_beaver_lake`, area `montreal`, OSM way 4320371): the white concrete and glass "lantern" of 1958 on Mont-Royal, glazed on three sides, under a folded roof of side-by-side gables with a thin copper-coloured eave. It takes the OSM footprint (an `over` swaps `city:asset`, like the Peck building); the roof ridges and pier spacing follow the footprint's long axis. | |
+
 | At dusk the sign glows (the sun animation, `scad-city sun`, switches the `lit_windows` meshes on). | The cross, variant `lit_white`, at dusk. |
 
 The placement layer, trimmed:
